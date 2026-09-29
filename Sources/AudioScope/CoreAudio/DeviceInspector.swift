@@ -109,20 +109,13 @@ enum DeviceInspector {
 
     static func volume(of id: AudioObjectID) -> VolumeInfo {
         let output = kAudioObjectPropertyScopeOutput
-        var address = AudioObjectID.address(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: output)
-        if AudioHardwareServiceHasProperty(id, &address) {
-            var value = Float32(0)
-            var size = UInt32(MemoryLayout<Float32>.size)
-            if AudioHardwareServiceGetPropertyData(id, &address, 0, nil, &size, &value) == noErr {
-                var settable: DarwinBoolean = false
-                _ = AudioHardwareServiceIsPropertySettable(id, &address, &settable)
-                return VolumeInfo(
-                    scalar: value,
-                    decibels: decibels(of: id, element: kAudioObjectPropertyElementMain) ?? decibels(of: id, element: 1),
-                    method: "kAudioHardwareServiceDeviceProperty_VirtualMainVolume",
-                    settable: settable.boolValue
-                )
-            }
+        if let value = id.read(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: output, initial: Float32(0)) {
+            return VolumeInfo(
+                scalar: value,
+                decibels: decibels(of: id, element: kAudioObjectPropertyElementMain) ?? decibels(of: id, element: 1),
+                method: "kAudioHardwareServiceDeviceProperty_VirtualMainVolume",
+                settable: id.isSettable(kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: output)
+            )
         }
         for element in [kAudioObjectPropertyElementMain, AudioObjectPropertyElement(1)] {
             if let value = id.read(kAudioDevicePropertyVolumeScalar, scope: output, element: element, initial: Float32(0)) {
