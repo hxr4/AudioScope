@@ -88,7 +88,7 @@ final class TapCapture {
         case .systemMix:
             description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         case .process(let objectID, _, _):
-            description = CATapDescription(stereoMixdownOfProcesses: [NSNumber(value: objectID)])
+            description = CATapDescription(stereoMixdownOfProcesses: [objectID])
         }
         description.uuid = UUID()
         description.name = "AudioScope"
