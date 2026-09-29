@@ -36,6 +36,8 @@ struct AudioScopeApp: App {
             CommandMenu("Capture") {
                 Button(model.capture.isRunning ? "Stop Capture" : "Start Capture") { model.toggleCapture() }
                     .keyboardShortcut("k", modifiers: .command)
+                Button("Tap System Mix") { model.tapSystemMix() }
+                    .keyboardShortcut("k", modifiers: [.command, .shift])
                 Button("Reset Statistics") { model.capture.resetStatistics() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
                 Divider()

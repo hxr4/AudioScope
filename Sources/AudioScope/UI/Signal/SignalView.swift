@@ -30,6 +30,8 @@ struct SignalView: View {
                         .overlay(alignment: .topLeading) {
                             if !model.capture.isRunning {
                                 CaptureHint().padding(20)
+                            } else if model.isolatedTargetIdle {
+                                IsolatedIdleHint().padding(20)
                             }
                         }
                     Hairline()
@@ -101,6 +103,26 @@ struct SignalView: View {
         case .stereo:
             return "Last 2048 frames · \(model.capture.settings.scopeAGC ? "auto-gain on" : "fixed scale")"
         }
+    }
+}
+
+struct IsolatedIdleHint: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("TAPPED APP IS SILENT").font(Theme.header).tracking(1.2).foregroundStyle(Theme.amber)
+            Text("The tap is isolated to \(model.capture.target.label), which is not running audio output. Other apps are not measured while a single app is tapped.")
+                .font(Theme.ui(11)).foregroundStyle(Theme.label)
+                .fixedSize(horizontal: false, vertical: true)
+            ToolbarButton(title: "Tap system mix", active: true) {
+                model.tapSystemMix()
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: 360, alignment: .leading)
+        .background(Theme.panel)
+        .overlay(Rectangle().stroke(Theme.separator, lineWidth: 0.5))
     }
 }
 

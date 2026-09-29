@@ -64,6 +64,7 @@ final class AppModel {
     @ObservationIgnored private var restartWork: DispatchWorkItem?
     @ObservationIgnored private var transformTimer: Timer?
     @ObservationIgnored private var knownTransformations = Set<String>()
+    @ObservationIgnored private var idleTargetSince: Date?
 
     init() {
         let processes = ProcessMonitor()
@@ -117,6 +118,7 @@ final class AppModel {
 
         transformTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.trackTransformations()
+            self?.checkIsolatedTarget()
         }
     }
 
@@ -152,6 +154,41 @@ final class AppModel {
         } else {
             startCapture(capture.target)
         }
+    }
+
+    var isolatedTargetIdle: Bool {
+        guard case .process(let objectID, _, _) = capture.target, capture.isRunning else { return false }
+        let tapped = processes.clients.first { $0.id == objectID }
+        return tapped?.isRunningOutput != true
+    }
+
+    func tapSystemMix() {
+        startCapture(.systemMix)
+    }
+
+    private func checkIsolatedTarget() {
+        guard case .process(_, _, let name) = capture.target, capture.isRunning, isolatedTargetIdle else {
+            idleTargetSince = nil
+            return
+        }
+        let others = processes.activeOutputClients
+        guard !others.isEmpty else {
+            idleTargetSince = nil
+            return
+        }
+        let since = idleTargetSince ?? Date()
+        idleTargetSince = since
+        guard Date().timeIntervalSince(since) >= 5 else { return }
+        idleTargetSince = nil
+        let playing = Array(Set(others.map(\.appName))).sorted().joined(separator: ", ")
+        log.post(EventDraft(
+            kind: .capture,
+            tag: .capture,
+            title: "Tap returned to system mix",
+            detail: "\(name) has not been running output for 5 s while \(playing) is",
+            confidence: .direct
+        ))
+        startCapture(.systemMix)
     }
 
     func analyze(client: AudioClient) {

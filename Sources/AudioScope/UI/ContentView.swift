@@ -125,6 +125,12 @@ struct TopBar: View {
                 }
                 .buttonStyle(.plain)
             }
+            if model.capture.target != .systemMix {
+                ToolbarButton(title: "Tap: \(model.capture.target.label) ✕", active: true, tint: model.isolatedTargetIdle ? Theme.amber : Theme.value) {
+                    model.tapSystemMix()
+                }
+                .help("Analysis is isolated to \(model.capture.target.label). Click to tap the system mix again.")
+            }
             ToolbarButton(title: model.capture.starting ? "Starting…" : (model.capture.isRunning ? "Capture on" : "Capture off"), active: model.capture.isRunning) {
                 model.toggleCapture()
             }
