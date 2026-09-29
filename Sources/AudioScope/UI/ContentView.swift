@@ -125,7 +125,7 @@ struct TopBar: View {
                 }
                 .buttonStyle(.plain)
             }
-            ToolbarButton(title: model.capture.isRunning ? "Capture on" : "Capture off", active: model.capture.isRunning) {
+            ToolbarButton(title: model.capture.starting ? "Starting…" : (model.capture.isRunning ? "Capture on" : "Capture off"), active: model.capture.isRunning) {
                 model.toggleCapture()
             }
             ToolbarButton(title: model.sessions.isRecording ? "● Recording" : "Record", active: model.sessions.isRecording, tint: Theme.red) {
@@ -167,6 +167,7 @@ struct StatusBar: View {
     }
 
     private var captureColor: Color {
+        if model.capture.starting { return Theme.amber }
         switch model.capture.state {
         case .running: return Theme.green
         case .idle: return Theme.unknown
@@ -175,6 +176,7 @@ struct StatusBar: View {
     }
 
     private var captureText: String {
+        if model.capture.starting { return "CAPTURE STARTING — waiting for Core Audio (a permission prompt may be open)" }
         switch model.capture.state {
         case .running: return "CAPTURE \(model.capture.target.label.uppercased())"
         case .idle: return "CAPTURE OFF"
