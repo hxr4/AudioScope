@@ -27,7 +27,8 @@ enum SourceApp: String, Codable, CaseIterable, Hashable {
         case .spotify: return "com.spotify.client"
         case .safari: return "com.apple.Safari"
         case .brave: return "com.brave.Browser"
-        case .forge, .other: return nil
+        case .forge: return "com.forge.browser"
+        case .other: return nil
         }
     }
 }

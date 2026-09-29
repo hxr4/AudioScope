@@ -92,7 +92,7 @@ final class NowPlayingHub {
             id: id,
             app: message.producer.lowercased() == "forge" ? .forge : .other,
             appName: message.producer.lowercased() == "forge" ? "Forge" : message.producer,
-            bundleID: nil,
+            bundleID: message.producer.lowercased() == "forge" ? SourceApp.forge.bundleID : nil,
             metadata: direct
         )
         item.pid = message.pid ?? item.pid
