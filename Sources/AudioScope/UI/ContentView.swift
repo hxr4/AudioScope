@@ -1,5 +1,6 @@
 // Copyright © 2026 Harinarayanan R. All rights reserved.
 
+import AppKit
 import SwiftUI
 
 struct ContentView: View {
@@ -89,6 +90,11 @@ struct TopBar: View {
 
     var body: some View {
         HStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 20, height: 20)
+                .padding(.trailing, -8)
             Text("AUDIOSCOPE")
                 .font(.system(size: 11, weight: .bold, design: .monospaced))
                 .tracking(2)
