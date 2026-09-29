@@ -233,6 +233,11 @@ struct SignalMetrics: View {
     let snapshot: AnalysisSnapshot
     let running: Bool
 
+    private var rateMismatch: Bool {
+        guard let measured = snapshot.measuredRate, snapshot.sampleRate > 0 else { return false }
+        return abs(measured / snapshot.sampleRate - 1) > 0.1
+    }
+
     var body: some View {
         let l = snapshot.levels
         let loud = snapshot.loudness
@@ -285,7 +290,8 @@ struct SignalMetrics: View {
                 }
             }
             Panel("Capture") {
-                Metric(label: "Sample rate", value: Fmt.rate(snapshot.sampleRate) ?? "—", confidence: running ? .direct : nil)
+                Metric(label: "Sample rate", value: Fmt.rate(snapshot.sampleRate) ?? "—", confidence: running ? .direct : nil, help: "Nominal rate of the tap's aggregate device")
+                Metric(label: "Measured rate", value: snapshot.measuredRate.map { String(format: "%.0f frames/s", $0) } ?? "—", color: rateMismatch ? Theme.red : Theme.value, confidence: snapshot.measuredRate == nil ? nil : .derived, help: "Frames drained from the ring per wall-clock second; a sanity check on the nominal rate")
                 Metric(label: "Frames analysed", value: "\(snapshot.framesAnalysed)", confidence: c)
                 Metric(label: "Dropped samples", value: "\(snapshot.dropped)", color: snapshot.dropped > 0 ? Theme.amber : Theme.value, confidence: c)
             }

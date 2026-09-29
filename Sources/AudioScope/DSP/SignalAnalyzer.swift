@@ -192,6 +192,10 @@ final class SignalAnalyzer {
     private var reportedRuns = 0
     private var lastSignalEvent = 0.0
     private var silenceReported = false
+    private var rateWindowStart = CFAbsoluteTimeGetCurrent()
+    private var rateWindowFrames = 0
+    private var measuredRate: Double?
+    private var rateMismatchReported = false
 
     init() {
         interleaved = [Float](repeating: 0, count: maxChunk * 2)
@@ -207,6 +211,10 @@ final class SignalAnalyzer {
             self.reportedRuns = 0
             self.silenceReported = false
             self.lastTick = CFAbsoluteTimeGetCurrent()
+            self.rateWindowStart = self.lastTick
+            self.rateWindowFrames = 0
+            self.measuredRate = nil
+            self.rateMismatchReported = false
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + .milliseconds(33), repeating: .milliseconds(33), leeway: .milliseconds(4))
             timer.setEventHandler { [weak self] in self?.tick() }
@@ -289,10 +297,30 @@ final class SignalAnalyzer {
                     chain.process(lp.baseAddress!, rp.baseAddress!, frames)
                 }
             }
+            rateWindowFrames += frames
             iterations += 1
         }
 
-        let snapshot = chain.snapshot(settings: settings, dt: dt, dropped: as_ring_dropped(ring))
+        let elapsed = now - rateWindowStart
+        if elapsed >= 2 {
+            let rate = Double(rateWindowFrames) / elapsed
+            if rateWindowFrames > 0 { measuredRate = rate }
+            rateWindowStart = now
+            rateWindowFrames = 0
+            if let measured = measuredRate, measured > 1000, abs(measured / chain.sampleRate - 1) > 0.1, !rateMismatchReported {
+                rateMismatchReported = true
+                onSignalEvent?(EventDraft(
+                    kind: .capture,
+                    tag: .capture,
+                    title: "Tap delivery rate differs from the assumed rate",
+                    detail: String(format: "Measured %.0f frames/s against %.0f Hz; frequency readings are scaled incorrectly until capture is re-armed.", measured, chain.sampleRate),
+                    confidence: .derived
+                ))
+            }
+        }
+
+        var snapshot = chain.snapshot(settings: settings, dt: dt, dropped: as_ring_dropped(ring))
+        snapshot.measuredRate = measuredRate
         emitSignalEvents(snapshot.levels, now: now)
         onSnapshot?(snapshot)
     }

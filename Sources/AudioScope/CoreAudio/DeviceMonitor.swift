@@ -73,7 +73,7 @@ final class DeviceMonitor {
         let defaultSystem = DeviceInspector.defaultSystemOutputID()
         var snapshots: [DeviceSnapshot] = []
         for id in ids {
-            if let snapshot = DeviceInspector.snapshot(id, defaultOutput: defaultOutput, defaultSystem: defaultSystem), snapshot.hasOutput {
+            if let snapshot = DeviceInspector.snapshot(id, defaultOutput: defaultOutput, defaultSystem: defaultSystem), snapshot.hasOutput, !snapshot.uid.hasPrefix(TapCapture.aggregatePrefix) {
                 snapshots.append(snapshot)
             }
         }

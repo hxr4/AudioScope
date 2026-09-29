@@ -22,6 +22,7 @@ final class CaptureController {
     private(set) var state: State = .idle
     private(set) var target: CaptureTarget = .systemMix
     private(set) var format: StreamFormat?
+    private(set) var reportedTapFormat: StreamFormat?
     private(set) var deviceUID: String?
     private(set) var deviceName: String?
     private(set) var startedAt: Date?
@@ -32,6 +33,8 @@ final class CaptureController {
     @ObservationIgnored var onSnapshot: ((AnalysisSnapshot) -> Void)?
     @ObservationIgnored private let tap = TapCapture()
     @ObservationIgnored private let analyzer = SignalAnalyzer()
+    @ObservationIgnored private let controlQueue = DispatchQueue(label: "in.hariforreal.audioscope.capture-control", qos: .userInitiated)
+    @ObservationIgnored var onStarted: (() -> Void)?
 
     init() {
         analyzer.onSnapshot = { [weak self] snapshot in
@@ -54,42 +57,73 @@ final class CaptureController {
         state == .running && snapshot.levels.silentSeconds > 3
     }
 
+    private(set) var starting = false
+
     func start(target: CaptureTarget, device: DeviceSnapshot) {
-        analyzer.detach()
-        tap.stop()
-        do {
-            let format = try tap.start(target: target, outputUID: device.uid)
-            self.target = target
+        starting = true
+        self.target = target
+        let settings = self.settings
+        let tap = self.tap
+        let analyzer = self.analyzer
+        controlQueue.async { [weak self] in
+            analyzer.detach()
+            tap.stop()
+            let result: Result<StreamFormat, Error>
+            do {
+                let format = try tap.start(target: target, outputUID: device.uid)
+                analyzer.apply(settings)
+                analyzer.attach(ring: tap.ring, sampleRate: format.sampleRate)
+                result = .success(format)
+            } catch {
+                result = .failure(error)
+            }
+            let reported = tap.reportedTapFormat
+            DispatchQueue.main.async {
+                self?.finishStart(result, reported: reported, target: target, device: device)
+            }
+        }
+    }
+
+    private func finishStart(_ result: Result<StreamFormat, Error>, reported: StreamFormat?, target: CaptureTarget, device: DeviceSnapshot) {
+        starting = false
+        switch result {
+        case .success(let format):
             self.format = format
+            reportedTapFormat = reported
             deviceUID = device.uid
             deviceName = device.name
             startedAt = Date()
             snapshot = .empty
-            analyzer.apply(settings)
-            analyzer.attach(ring: tap.ring, sampleRate: format.sampleRate)
             state = .running
+            let note = reported.map { abs($0.sampleRate - format.sampleRate) > 0.5 ? " · tap object reports \(Fmt.rate($0.sampleRate) ?? "")" : "" } ?? ""
             onEvent?(EventDraft(
                 kind: .capture,
                 tag: .capture,
                 title: "Capture started: \(target.label)",
-                detail: "\(format.compact) · \(format.layoutLabel) · via \(device.name)",
+                detail: "\(format.compact) · \(format.layoutLabel) · via \(device.name)\(note)",
                 confidence: .direct
             ))
-        } catch {
-            self.target = target
+        case .failure(let error):
             format = nil
+            reportedTapFormat = nil
             state = .failed(String(describing: error))
             onEvent?(EventDraft(kind: .capture, tag: .capture, title: "Capture failed", detail: String(describing: error), confidence: .direct))
         }
+        onStarted?()
     }
 
     func stop(reason: String? = nil) {
         let wasRunning = state == .running
-        analyzer.detach()
-        tap.stop()
         state = .idle
         format = nil
+        reportedTapFormat = nil
         snapshot = .empty
+        let tap = self.tap
+        let analyzer = self.analyzer
+        controlQueue.async {
+            analyzer.detach()
+            tap.stop()
+        }
         if wasRunning {
             onEvent?(EventDraft(kind: .capture, tag: .capture, title: "Capture stopped", detail: reason, confidence: .direct))
         }

@@ -42,8 +42,11 @@ enum CaptureError: Error, CustomStringConvertible {
 }
 
 final class TapCapture {
+    static let aggregatePrefix = "in.hariforreal.audioscope.tap."
+
     let ring: OpaquePointer
     private(set) var format: StreamFormat?
+    private(set) var reportedTapFormat: StreamFormat?
     private var tapID = AudioObjectID.unknownObject
     private var aggregateID = AudioObjectID.unknownObject
     private var procID: AudioDeviceIOProcID?
@@ -109,7 +112,7 @@ final class TapCapture {
             throw CaptureError.format("Tap delivers \(tapFormat.compact); AudioScope analyses 32-bit float only")
         }
 
-        let aggregateUID = "in.hariforreal.audioscope.tap.\(UUID().uuidString)"
+        let aggregateUID = "\(TapCapture.aggregatePrefix)\(UUID().uuidString)"
         let aggregate: [String: Any] = [
             Key.name: "AudioScope Tap",
             Key.uid: aggregateUID,
@@ -127,6 +130,11 @@ final class TapCapture {
             throw CaptureError.aggregate(status)
         }
         aggregateID = device
+
+        var ioFormat = tapFormat
+        if let nominal = device.read(kAudioDevicePropertyNominalSampleRate, initial: Float64(0)), nominal > 0 {
+            ioFormat.sampleRate = nominal
+        }
 
         as_ring_reset(ring)
         let ring = self.ring
@@ -151,8 +159,9 @@ final class TapCapture {
             stop()
             throw CaptureError.start(status)
         }
-        format = tapFormat
-        return tapFormat
+        reportedTapFormat = tapFormat
+        format = ioFormat
+        return ioFormat
     }
 
     func stop() {
@@ -170,6 +179,7 @@ final class TapCapture {
             tapID = .unknownObject
         }
         format = nil
+        reportedTapFormat = nil
     }
 
     private static func ingest(

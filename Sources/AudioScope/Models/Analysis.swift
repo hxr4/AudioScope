@@ -87,6 +87,7 @@ struct AnalysisSnapshot {
     var bandwidth: BandwidthReadout?
     var dropped: UInt64 = 0
     var framesAnalysed: Int = 0
+    var measuredRate: Double?
 
     static let empty = AnalysisSnapshot()
 }

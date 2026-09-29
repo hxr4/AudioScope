@@ -133,6 +133,7 @@ final class AppModel {
             captureRunning: capture.isRunning,
             captureTarget: capture.target,
             tapFormat: capture.format,
+            reportedTapFormat: capture.reportedTapFormat,
             analysis: capture.snapshot
         ))
     }
@@ -183,20 +184,28 @@ final class AppModel {
         return context
     }
 
-    private func scheduleCaptureRestart(reason: String) {
+    private func scheduleCaptureRestart(reason: String, attempt: Int = 1) {
         restartWork?.cancel()
         let target = capture.target
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            var resolved = target
             if case .process(let objectID, _, _) = target, !self.processes.clients.contains(where: { $0.id == objectID }) {
-                self.startCapture(.systemMix)
-            } else {
-                self.startCapture(target)
+                resolved = .systemMix
             }
-            self.log.post(EventDraft(kind: .capture, tag: .capture, title: "Capture re-armed", detail: reason, confidence: .direct))
+            self.capture.onStarted = { [weak self] in
+                guard let self else { return }
+                self.capture.onStarted = nil
+                if self.capture.isRunning {
+                    self.log.post(EventDraft(kind: .capture, tag: .capture, title: "Capture re-armed", detail: attempt > 1 ? "\(reason) · attempt \(attempt)" : reason, confidence: .direct))
+                } else if attempt < 5 {
+                    self.scheduleCaptureRestart(reason: reason, attempt: attempt + 1)
+                }
+            }
+            self.startCapture(resolved)
         }
         restartWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5 * Double(attempt), execute: work)
     }
 
     private func trackTransformations() {
