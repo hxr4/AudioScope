@@ -171,7 +171,7 @@ final class AppModel {
         var context: [AudioEvent] = []
         let now = Date()
         if let device = devices.defaultDevice {
-            context.append(AudioEvent(id: UUID(), time: now, kind: .device, tag: .defaultOutputChanged, title: "Output device = \(device.name)", detail: "\(device.transportName) · \(device.formatSummary)", confidence: .direct, coalesceKey: nil))
+            context.append(AudioEvent(id: UUID(), time: now, kind: .device, tag: .deviceState, title: "Output device = \(device.name)", detail: "\(device.transportName) · \(device.formatSummary)", confidence: .direct, coalesceKey: nil))
         }
         for item in nowPlaying.items where item.state == .playing {
             var detail = item.appName
