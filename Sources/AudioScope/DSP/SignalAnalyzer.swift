@@ -196,6 +196,7 @@ final class SignalAnalyzer {
     private var rateWindowFrames = 0
     private var measuredRate: Double?
     private var rateMismatchReported = false
+    private var rateMismatchWindows = 0
 
     init() {
         interleaved = [Float](repeating: 0, count: maxChunk * 2)
@@ -215,6 +216,7 @@ final class SignalAnalyzer {
             self.rateWindowFrames = 0
             self.measuredRate = nil
             self.rateMismatchReported = false
+            self.rateMismatchWindows = 0
             let timer = DispatchSource.makeTimerSource(queue: queue)
             timer.schedule(deadline: .now() + .milliseconds(33), repeating: .milliseconds(33), leeway: .milliseconds(4))
             timer.setEventHandler { [weak self] in self?.tick() }
@@ -307,7 +309,12 @@ final class SignalAnalyzer {
             if rateWindowFrames > 0 { measuredRate = rate }
             rateWindowStart = now
             rateWindowFrames = 0
-            if let measured = measuredRate, measured > 1000, abs(measured / chain.sampleRate - 1) > 0.1, !rateMismatchReported {
+            if let measured = measuredRate, measured > 1000, abs(measured / chain.sampleRate - 1) > 0.1 {
+                rateMismatchWindows += 1
+            } else {
+                rateMismatchWindows = 0
+            }
+            if let measured = measuredRate, rateMismatchWindows >= 2, !rateMismatchReported {
                 rateMismatchReported = true
                 onSignalEvent?(EventDraft(
                     kind: .capture,
