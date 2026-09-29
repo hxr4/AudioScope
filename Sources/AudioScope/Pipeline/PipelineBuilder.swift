@@ -11,6 +11,7 @@ struct PipelineInputs {
     var captureRunning: Bool
     var captureTarget: CaptureTarget
     var tapFormat: StreamFormat?
+    var reportedTapFormat: StreamFormat?
     var analysis: AnalysisSnapshot
 }
 
@@ -166,7 +167,11 @@ enum PipelineBuilder {
         let virtual = device?.primaryStream?.virtualFormat
         fields.append(Field("Mix format", virtual?.compact, .hal("kAudioStreamPropertyVirtualFormat")))
         if input.captureRunning, let tap = input.tapFormat {
-            fields.append(Field("Tap format", "\(tap.compact) · \(tap.layoutLabel)", .direct("Core Audio tap", "kAudioTapPropertyFormat")))
+            fields.append(Field("Analysis stream", "\(tap.compact) · \(tap.layoutLabel)", .direct("Core Audio aggregate device", "input stream kAudioStreamPropertyVirtualFormat")))
+            if let reported = input.reportedTapFormat {
+                let differs = abs(reported.sampleRate - tap.sampleRate) > 0.5
+                fields.append(Field("Tap object format", reported.compact + (differs ? " (differs from I/O rate)" : ""), .direct("Core Audio tap", "kAudioTapPropertyFormat"), emphasis: differs ? .warning : .normal))
+            }
             fields.append(Field("Tap target", input.captureTarget.label, .direct("AudioScope", input.captureTarget.detail)))
             let levels = input.analysis.levels
             let peak = max(levels.maxPeakL, levels.maxPeakR)
@@ -298,7 +303,7 @@ enum PipelineBuilder {
             }
         }
 
-        if client != nil, !others.isEmpty {
+        if let client, client.isRunningOutput, !others.isEmpty {
             let names = Array(Set(others.map(\.appName))).sorted()
             result.append(Transformation(
                 id: "mix",
@@ -373,7 +378,19 @@ enum PipelineBuilder {
 
         if input.captureRunning {
             let levels = input.analysis.levels
-            let mixNote = input.captureTarget == .systemMix && others.count > 0 ? " Measured on the system mix, which includes other clients." : ""
+            let isolated: Bool
+            switch input.captureTarget {
+            case .systemMix:
+                isolated = client?.isRunningOutput == true && others.isEmpty
+            case .process(let objectID, let pid, _):
+                isolated = client.map { $0.id == objectID || $0.pid == pid || $0.owner.pid == pid } ?? false
+            }
+            let sourceStage: StageID = isolated ? .decoder : .coreAudio
+            let prefix = isolated ? "" : "In the tapped \(input.captureTarget == .systemMix ? "system mix" : input.captureTarget.label): "
+            let titled: (String) -> String = { text in
+                prefix.isEmpty ? text.prefix(1).uppercased() + text.dropFirst() : prefix + text
+            }
+            let mixNote = isolated ? "" : " Measured on the tap, which does not isolate the traced source, so this is not attributed to it."
             if levels.overs > 0 {
                 result.append(Transformation(
                     id: "overs",
@@ -387,8 +404,8 @@ enum PipelineBuilder {
             if levels.clippedRuns > 0 {
                 result.append(Transformation(
                     id: "clipped-runs",
-                    after: .decoder,
-                    title: "\(levels.clippedRuns) flat-topped runs at full scale",
+                    after: sourceStage,
+                    title: titled("\(levels.clippedRuns) flat-topped runs at full scale"),
                     evidence: "Runs of three or more identical samples above −0.1 dBFS, consistent with clipping already present in the source material." + mixNote,
                     confidence: .inferred,
                     severity: .attention
@@ -400,7 +417,7 @@ enum PipelineBuilder {
                     result.append(Transformation(
                         id: "band-limited",
                         after: .coreAudio,
-                        title: "Content band-limited to ≈\(Fmt.frequency(bandwidth.ceilingHz) ?? "") at \(Fmt.rate(rate) ?? "")",
+                        title: titled("content band-limited to ≈\(Fmt.frequency(bandwidth.ceilingHz) ?? "") at \(Fmt.rate(rate) ?? "")"),
                         evidence: String(format: "Long-term spectrum shows nothing within 60 dB of the 200 Hz–5 kHz reference above the ceiling over %.0f s. Consistent with material that originated at 48 kHz or below being upsampled; it does not show where.", bandwidth.observedSeconds) + mixNote,
                         confidence: .inferred,
                         severity: .info
@@ -410,8 +427,8 @@ enum PipelineBuilder {
                     let drop = bandwidth.dropDB.map { String(format: "%.0f dB", $0) } ?? "a large step"
                     result.append(Transformation(
                         id: "lowpass",
-                        after: .decoder,
-                        title: "Steep low-pass at ≈\(Fmt.frequency(bandwidth.ceilingHz) ?? "")",
+                        after: sourceStage,
+                        title: titled("steep low-pass at ≈\(Fmt.frequency(bandwidth.ceilingHz) ?? "")"),
                         evidence: "The long-term spectrum falls by \(drop) within half an octave above the cutoff. Typical of perceptual (lossy) encoders; deliberate filtering produces the same shape." + mixNote,
                         confidence: .inferred,
                         severity: .info
