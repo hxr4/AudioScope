@@ -80,6 +80,10 @@ final class VocalAnalyzer {
         }
     }
 
+    var harmonicProfile: HarmonicProfile? {
+        harmonicFrames > 0 ? HarmonicProfile(ratios: harmonicSums.map { $0 / Double(harmonicFrames) }, frames: harmonicFrames) : nil
+    }
+
     var voicedSeconds: Double {
         Double(samples.lazy.filter { $0.f0 > 0 }.count) / fps
     }

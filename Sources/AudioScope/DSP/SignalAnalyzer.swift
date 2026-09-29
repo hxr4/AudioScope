@@ -182,6 +182,7 @@ final class SignalAnalyzer {
     private let maxChunk = 16384
     private var timer: DispatchSourceTimer?
     private var ring: OpaquePointer?
+    private var musicRing: OpaquePointer?
     private var chain: AnalysisChain?
     private var settings = AnalyzerSettings()
     private var interleaved: [Float]
@@ -224,6 +225,10 @@ final class SignalAnalyzer {
             self.timer = timer
             timer.resume()
         }
+    }
+
+    func setMusicRing(_ ring: OpaquePointer?) {
+        queue.async { self.musicRing = ring }
     }
 
     func detach() {
@@ -284,6 +289,9 @@ final class SignalAnalyzer {
             let got = interleaved.withUnsafeMutableBufferPointer { as_ring_read(ring, $0.baseAddress!, want) }
             let frames = got / 2
             guard frames > 0 else { break }
+            if let musicRing {
+                interleaved.withUnsafeBufferPointer { _ = as_ring_write(musicRing, $0.baseAddress!, frames * 2) }
+            }
             interleaved.withUnsafeBufferPointer { source in
                 source.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: frames) { complex in
                     left.withUnsafeMutableBufferPointer { lp in

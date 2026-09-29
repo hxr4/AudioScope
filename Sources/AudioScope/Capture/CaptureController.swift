@@ -35,6 +35,12 @@ final class CaptureController {
     @ObservationIgnored private let analyzer = SignalAnalyzer()
     @ObservationIgnored private let controlQueue = DispatchQueue(label: "in.hariforreal.audioscope.capture-control", qos: .userInitiated)
     @ObservationIgnored var onStarted: (() -> Void)?
+    @ObservationIgnored var onFormat: ((StreamFormat) -> Void)?
+    @ObservationIgnored var onStopped: (() -> Void)?
+
+    func setMusicRing(_ ring: OpaquePointer?) {
+        analyzer.setMusicRing(ring)
+    }
 
     init() {
         analyzer.onSnapshot = { [weak self] snapshot in
@@ -95,6 +101,7 @@ final class CaptureController {
             startedAt = Date()
             snapshot = .empty
             state = .running
+            onFormat?(format)
             let note = reported.map { abs($0.sampleRate - format.sampleRate) > 0.5 ? " · tap object reports \(Fmt.rate($0.sampleRate) ?? "")" : "" } ?? ""
             onEvent?(EventDraft(
                 kind: .capture,
@@ -126,6 +133,7 @@ final class CaptureController {
         }
         if wasRunning {
             onEvent?(EventDraft(kind: .capture, tag: .capture, title: "Capture stopped", detail: reason, confidence: .direct))
+            onStopped?()
         }
     }
 

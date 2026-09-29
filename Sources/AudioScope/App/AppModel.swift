@@ -50,6 +50,7 @@ final class AppModel {
     let capture = CaptureController()
     let bridge = TelemetryBridge()
     let sessions = SessionController()
+    let musical = MusicalAnalysisController()
     let nowPlaying: NowPlayingHub
 
     var screen: Screen = .dashboard
@@ -102,6 +103,13 @@ final class AppModel {
             self.scheduleCaptureRestart(reason: "Device format changed")
         }
 
+        capture.setMusicRing(musical.engine.inputRing)
+        capture.onFormat = { [weak self] format in
+            guard let self else { return }
+            self.musical.captureStarted(rate: format.sampleRate, title: self.focusedItem.map { "\($0.displayTitle)\($0.artist.map { " — \($0)" } ?? "")" })
+        }
+        capture.onStopped = { [weak self] in self?.musical.captureStopped() }
+
         bridge.onMessage = { [weak self] message in self?.nowPlaying.ingest(message) }
         bridge.onDisconnect = { [weak self] producer in self?.nowPlaying.producerDisconnected(producer.name) }
 
@@ -119,6 +127,7 @@ final class AppModel {
         transformTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             self?.trackTransformations()
             self?.checkIsolatedTarget()
+            self?.followTrack()
         }
     }
 
@@ -154,6 +163,13 @@ final class AppModel {
         } else {
             startCapture(capture.target)
         }
+    }
+
+    private func followTrack() {
+        let item = nowPlaying.items.first { $0.state == .playing }
+        let key = item.map { "\($0.id)|\($0.trackKey)" }
+        guard let key else { return }
+        musical.trackChanged(key: key, title: item.map { "\($0.displayTitle)\($0.artist.map { " — \($0)" } ?? "")" })
     }
 
     var isolatedTargetIdle: Bool {
