@@ -10,6 +10,7 @@ enum Screen: String, CaseIterable, Identifiable {
     case trace
     case device
     case signal
+    case music
     case sources
     case sessions
     case log
@@ -22,6 +23,7 @@ enum Screen: String, CaseIterable, Identifiable {
         case .trace: return "Trace"
         case .device: return "Device"
         case .signal: return "Signal"
+        case .music: return "Music"
         case .sources: return "Sources"
         case .sessions: return "Sessions"
         case .log: return "Event Log"
@@ -34,9 +36,10 @@ enum Screen: String, CaseIterable, Identifiable {
         case .trace: return "2"
         case .device: return "3"
         case .signal: return "4"
-        case .sources: return "5"
-        case .sessions: return "6"
-        case .log: return "7"
+        case .music: return "5"
+        case .sources: return "6"
+        case .sessions: return "7"
+        case .log: return "8"
         }
     }
 }

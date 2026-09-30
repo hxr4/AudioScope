@@ -31,6 +31,7 @@ struct ContentView: View {
         case .trace: TraceView()
         case .device: DeviceView()
         case .signal: SignalView()
+        case .music: MusicView()
         case .sources: SourcesView()
         case .sessions: SessionsView()
         case .log: LogView()

@@ -25,6 +25,12 @@ struct DashboardView: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
+                HStack(alignment: .top, spacing: 10) {
+                    ResamplingPathPanel(pipeline: pipeline, device: model.devices.defaultDevice)
+                        .frame(maxWidth: .infinity)
+                    MusicalSummaryPanel()
+                        .frame(width: 460)
+                }
                 PathStrip(pipeline: pipeline)
                 HStack(alignment: .top, spacing: 10) {
                     Panel("Spectrum", detail: spectrumDetail) {
