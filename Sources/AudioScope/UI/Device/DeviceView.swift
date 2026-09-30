@@ -265,6 +265,9 @@ struct DeviceControlView: View {
                     Text("Waiting for Core Audio to confirm. The UI does not show the new value until the HAL reports it.")
                         .font(Theme.ui(10)).foregroundStyle(Theme.faint)
                 } else if let outcome = model.control.lastOutcome {
+                    if let record = model.control.record {
+                        RequestedAppliedTable(record: record).padding(.bottom, 6)
+                    }
                     Text(outcome.succeeded ? "CONFIRMED" : "NOT APPLIED")
                         .font(.system(size: 9.5, weight: .bold)).tracking(1)
                         .foregroundStyle(outcome.succeeded ? Theme.green : Theme.red)
@@ -325,5 +328,27 @@ struct ApplyBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.raised)
         .padding(.top, 6)
+    }
+}
+
+struct RequestedAppliedTable: View {
+    let record: ControlRecord
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            row("PROPERTY", record.property, Theme.label)
+            row("DEVICE", record.device, Theme.value)
+            row("REQUESTED", record.requested, Theme.value)
+            row("APPLIED", record.applied ?? "unreadable", record.applied == nil ? Theme.unknown : Theme.value)
+            row("VERIFIED", record.verified ? "\(record.method) ✓" : record.method, record.verified ? Theme.green : Theme.amber)
+        }
+    }
+
+    private func row(_ label: String, _ value: String, _ color: Color) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            QuietLabel(label).frame(width: 76, alignment: .leading)
+            Text(value).font(Theme.mono(10.5)).foregroundStyle(color).lineLimit(2).textSelection(.enabled)
+            Spacer(minLength: 0)
+        }
     }
 }

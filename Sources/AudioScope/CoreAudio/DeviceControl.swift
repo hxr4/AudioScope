@@ -22,9 +22,20 @@ enum ControlOutcome: Equatable {
     }
 }
 
+struct ControlRecord: Equatable {
+    let property: String
+    let device: String
+    let requested: String
+    let applied: String?
+    let verified: Bool
+    let method: String
+    let time: Date
+}
+
 @Observable
 final class DeviceControl {
     private(set) var pending: String?
+    private(set) var record: ControlRecord?
     private(set) var lastOutcome: ControlOutcome?
     private(set) var lastOutcomeTime: Date?
 
@@ -33,12 +44,16 @@ final class DeviceControl {
     @ObservationIgnored private var timeout: DispatchWorkItem?
     @ObservationIgnored private var verify: (() -> ControlOutcome?)?
     @ObservationIgnored private var finalCheck: (() -> ControlOutcome)?
+    @ObservationIgnored private var request: (property: String, device: String, requested: String, applied: () -> String?)?
 
     private let confirmationWindow: TimeInterval = 3
 
     func setSampleRate(_ rate: Double, on device: DeviceSnapshot) {
         let id = device.id
         let label = "Sample rate → \(Fmt.rate(rate) ?? "?") on \(device.name)"
+        request = ("kAudioDevicePropertyNominalSampleRate", device.name, Fmt.rate(rate) ?? "?", {
+            id.read(kAudioDevicePropertyNominalSampleRate, initial: Float64(0)).flatMap { Fmt.rate($0) }
+        })
         guard pending == nil else { return reject("Another change is still awaiting confirmation") }
         guard DeviceInspector.uid(of: id) == device.uid else { return reject("Device identity changed; refusing to write") }
         guard (id.read(kAudioDevicePropertyDeviceIsAlive, initial: UInt32(0)) ?? 0) != 0 else { return reject("\(device.name) is no longer alive") }
@@ -77,6 +92,9 @@ final class DeviceControl {
     func setPhysicalFormat(_ candidate: RangedFormat, stream: StreamInfo, on device: DeviceSnapshot) {
         let id = device.id
         let label = "Physical format → \(candidate.label) on \(device.name)"
+        request = ("kAudioStreamPropertyPhysicalFormat", device.name, candidate.label, {
+            stream.id.read(kAudioStreamPropertyPhysicalFormat, initial: AudioStreamBasicDescription()).map { StreamFormat($0).depthLabel }
+        })
         guard pending == nil else { return reject("Another change is still awaiting confirmation") }
         guard DeviceInspector.uid(of: id) == device.uid else { return reject("Device identity changed; refusing to write") }
         let streams: [AudioStreamID] = id.readArray(kAudioDevicePropertyStreams, scope: kAudioObjectPropertyScopeOutput)
@@ -118,6 +136,9 @@ final class DeviceControl {
 
     func setDefaultOutput(_ device: DeviceSnapshot) {
         let label = "Default output → \(device.name)"
+        request = ("kAudioHardwarePropertyDefaultOutputDevice", "System", device.name, {
+            DeviceInspector.defaultOutputID().map { id in id.readString(kAudioObjectPropertyName) ?? "device \(id)" }
+        })
         guard pending == nil else { return reject("Another change is still awaiting confirmation") }
         guard DeviceInspector.uid(of: device.id) == device.uid else { return reject("Device identity changed; refusing to write") }
         guard AudioObjectID.system.isSettable(kAudioHardwarePropertyDefaultOutputDevice) else {
@@ -166,7 +187,14 @@ final class DeviceControl {
         finish(outcome, label: label)
     }
 
+    private func settle(verified: Bool, method: String) {
+        guard let request else { return }
+        record = ControlRecord(property: request.property, device: request.device, requested: request.requested, applied: request.applied(), verified: verified, method: method, time: Date())
+        self.request = nil
+    }
+
     private func reject(_ reason: String) {
+        settle(verified: false, method: "Not written: \(reason)")
         lastOutcome = .rejected(reason)
         lastOutcomeTime = Date()
         onEvent?(EventDraft(kind: .control, tag: .controlFailed, title: "Change refused", detail: reason, confidence: .direct))
@@ -180,6 +208,7 @@ final class DeviceControl {
         verify = nil
         finalCheck = nil
         pending = nil
+        settle(verified: outcome.succeeded, method: outcome.succeeded ? "HAL read-back" : "HAL read-back after \(Int(confirmationWindow)) s")
         lastOutcome = outcome
         lastOutcomeTime = Date()
         let tag: EventTag = outcome.succeeded ? .controlConfirmed : .controlFailed
