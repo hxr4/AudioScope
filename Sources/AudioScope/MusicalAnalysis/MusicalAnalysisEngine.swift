@@ -79,14 +79,17 @@ final class MusicalAnalysisEngine {
             self.configured = true
             self.resetAnalysis(title: title, archive: false)
             as_ring_reset(self.inputRing)
-            if self.timer == nil {
-                let timer = DispatchSource.makeTimerSource(queue: self.queue)
-                timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100), leeway: .milliseconds(20))
-                timer.setEventHandler { [weak self] in self?.tick() }
-                self.timer = timer
-                timer.resume()
-            }
+            self.startTimerIfNeeded()
         }
+    }
+
+    private func startTimerIfNeeded() {
+        guard timer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + .milliseconds(100), repeating: .milliseconds(100), leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.tick() }
+        self.timer = timer
+        timer.resume()
     }
 
     func stop() {
@@ -285,6 +288,7 @@ final class MusicalAnalysisEngine {
         s.analysisRate = analysisRate
         s.pitchRate = pitchRate
         s.separatorName = separator.name
+        s.separatorMethod = separator.method
         s.separatorQuality = separator.quality
         s.availableStems = Set([StemKind.fullMix] + separator.stems)
         s.source = selected
@@ -325,6 +329,7 @@ final class MusicalAnalysisEngine {
             s.formants = (selected == .vocals || selected == .fullMix) ? v.formants : nil
             s.events = v.events
             s.timeline = v.timeline
+            s.recentContour = v.recentContour
         }
         if selected != .fullMix {
             s.harmonicsFullMix = analyzers[.fullMix]?.harmonicProfile

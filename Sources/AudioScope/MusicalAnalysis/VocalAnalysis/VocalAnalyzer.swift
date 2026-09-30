@@ -19,6 +19,7 @@ struct VocalSummary {
     var formants: FormantEstimate?
     var events: [VocalEvent]
     var timeline: [PitchPoint]
+    var recentContour: [PitchPoint] = []
 }
 
 final class VocalAnalyzer {
@@ -116,6 +117,11 @@ final class VocalAnalyzer {
             timeline: []
         )
 
+        if let lastTime = samples.last?.time {
+            summary.recentContour = samples.suffix(Int(4 * fps)).filter { $0.time >= lastTime - 4 }.map {
+                PitchPoint(time: $0.time, f0: Float($0.f0), confidence: Float($0.confidence), level: $0.level, register: nil, vibrato: false)
+            }
+        }
         if let last = samples.last {
             summary.currentConfidence = last.confidence
             if last.f0 > 0 { summary.currentF0 = last.f0 }

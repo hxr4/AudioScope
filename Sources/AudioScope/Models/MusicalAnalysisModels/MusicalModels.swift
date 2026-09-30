@@ -259,6 +259,7 @@ struct MusicalSnapshot {
     var analysisRate: Double = 0
     var pitchRate: Double = 0
     var separatorName = ""
+    var separatorMethod = ""
     var separatorQuality: Double = 0
     var availableStems: Set<StemKind> = []
     var source: StemKind = .vocals
@@ -285,6 +286,7 @@ struct MusicalSnapshot {
     var formants: FormantEstimate?
     var events: [VocalEvent] = []
     var timeline: [PitchPoint] = []
+    var recentContour: [PitchPoint] = []
     var stemDynamics: [StemDynamicsReadout] = []
     var occupancyBands: [Double] = []
     var occupancy: [OccupancyRow] = []
