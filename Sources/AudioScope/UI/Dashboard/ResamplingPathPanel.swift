@@ -189,7 +189,9 @@ struct HopView: View {
         VStack(spacing: 2) {
             Text("→").font(Theme.mono(13)).foregroundStyle(hop.color)
             Text(hop.label).font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundStyle(hop.color).multilineTextAlignment(.center).lineLimit(2)
-            ConfidenceTag(confidence: hop.confidence)
+            if hop.confidence != .unknown {
+                ConfidenceTag(confidence: hop.confidence)
+            }
         }
         .frame(width: 92)
         .padding(.top, 10)
