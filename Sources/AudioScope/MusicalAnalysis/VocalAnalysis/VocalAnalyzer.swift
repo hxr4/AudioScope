@@ -717,10 +717,12 @@ final class VocalAnalyzer {
             guard time > processedTime, time <= horizon else { continue }
             let change = smoothed[j] - smoothed[j - lag]
             guard abs(change) >= VocalAnalyzer.dynamicThresholdDB else { continue }
-            let voicedShare = Double(voicedPrefix[j + 1] - voicedPrefix[j - lag]) / Double(lag + 1)
+            let voicedShare = Double(voicedPrefix[j + 1] - voicedPrefix[j - lag - window + 1]) / Double(lag + window)
             let loud = max(smoothed[j], smoothed[j - lag])
             guard voicedShare >= VocalAnalyzer.dynamicVoicedShare, loud >= VocalAnalyzer.dynamicFloorDB else { continue }
             let kind: VocalEventKind = change > 0 ? .dynamicRise : .dynamicFall
+            let spanEnd = min(samples.count - 1, startIndex + j + lag)
+            let peak = samples[(startIndex + j - lag)...spanEnd].map { Double($0.level) }.max() ?? loud
             let e = Evidence(
                 .derived,
                 algorithm: "Frame level smoothed over 300 ms, compared across 500 ms",
@@ -728,11 +730,11 @@ final class VocalAnalyzer {
                 window: String(format: "%.2f–%.2f s", samples[startIndex + j - lag].time, time),
                 samples: lag + 1,
                 minimumSamples: 1,
-                thresholds: [String(format: "|Δ| ≥ %.0f dB within 0.5 s", VocalAnalyzer.dynamicThresholdDB), String(format: "≥ %.0f%% voiced frames", VocalAnalyzer.dynamicVoicedShare * 100), String(format: "louder side ≥ %.0f dBFS", VocalAnalyzer.dynamicFloorDB)],
-                factors: [margin(abs(change), threshold: VocalAnalyzer.dynamicThresholdDB), EvidenceFactor("Voiced share", (voicedShare - 0.5) / 0.5, String(format: "%.0f%% of frames voiced in the span", voicedShare * 100))] + (separation.map { [$0] } ?? []),
+                thresholds: [String(format: "|Δ| ≥ %.0f dB within 0.5 s", VocalAnalyzer.dynamicThresholdDB), String(format: "≥ %.0f%% voiced frames across the span and its 300 ms smoothing window", VocalAnalyzer.dynamicVoicedShare * 100), String(format: "louder side ≥ %.0f dBFS", VocalAnalyzer.dynamicFloorDB)],
+                factors: [margin(abs(change), threshold: VocalAnalyzer.dynamicThresholdDB), EvidenceFactor("Voiced share", (voicedShare - 0.5) / 0.5, String(format: "%.0f%% of frames voiced in the span and smoothing window", voicedShare * 100))] + (separation.map { [$0] } ?? []),
                 limitations: sourceLimitations + ["Level changes include mix automation and mastering, not only vocal dynamics."]
             )
-            emit(VocalEvent(time: samples[startIndex + j - lag].time, duration: 0.5, kind: kind, pitchBefore: nil, pitchAfter: nil, interval: nil, rate: String(format: "%+.0f dB/s", change / 0.5), peakLevel: loud, threshold: "|Δ| ≥ 12 dB in 0.5 s, voiced ≥ 80 %, peak ≥ −45 dBFS", detail: String(format: "%+.1f dB in 0.5 s · peak %.1f dBFS", change, loud), evidence: e), spacing: 2)
+            emit(VocalEvent(time: samples[startIndex + j - lag].time, duration: 0.5, kind: kind, pitchBefore: nil, pitchAfter: nil, interval: nil, rate: String(format: "%+.0f dB/s", change / 0.5), peakLevel: peak, threshold: "|Δ| ≥ 12 dB in 0.5 s, voiced ≥ 80 %, louder side ≥ −45 dBFS", detail: String(format: "%+.1f dB in 0.5 s · peak %.1f dBFS", change, peak), evidence: e), spacing: 2)
         }
     }
 
