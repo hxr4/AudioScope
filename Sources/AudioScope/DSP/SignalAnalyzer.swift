@@ -14,12 +14,16 @@ final class AnalysisChain {
     let truePeak: TruePeakMeter
     let spectrogram: SpectrogramRenderer
     let bandwidth: BandwidthEstimator
-    var octave: OctaveBandAnalyzer
+    let octave: OctaveBandAnalyzer
+    let thirdOctave: OctaveBandAnalyzer
     private let grid: LogGrid
+    private let linear: LinearGrid
     private var fftL: [Float]
     private var fftR: [Float]
     private var spectrumLevels: [Float] = []
     private var spectrumPeaks: [Float] = []
+    private var linearLevels: [Float] = []
+    private var linearPeaks: [Float] = []
     private var waveL: [Float]
     private var waveR: [Float]
     private var bandwidthReadout: BandwidthReadout?
@@ -35,8 +39,10 @@ final class AnalysisChain {
         truePeak = TruePeakMeter(maxChunk: maxChunk, sampleRate: sampleRate)
         spectrogram = SpectrogramRenderer(binWidth: spectrum.binWidth, bins: spectrum.bins, sampleRate: sampleRate)
         bandwidth = BandwidthEstimator(binWidth: spectrum.binWidth, bins: spectrum.bins, sampleRate: sampleRate)
-        octave = OctaveBandAnalyzer(resolution: settings.octave, binWidth: spectrum.binWidth, bins: spectrum.bins, sampleRate: sampleRate, enbw: spectrum.equivalentNoiseBandwidth)
+        octave = OctaveBandAnalyzer(resolution: .full, binWidth: spectrum.binWidth, bins: spectrum.bins, sampleRate: sampleRate, enbw: spectrum.equivalentNoiseBandwidth)
+        thirdOctave = OctaveBandAnalyzer(resolution: .third, binWidth: spectrum.binWidth, bins: spectrum.bins, sampleRate: sampleRate, enbw: spectrum.equivalentNoiseBandwidth)
         grid = LogGrid(points: 512, minHz: 10, maxHz: sampleRate / 2, binWidth: spectrum.binWidth, bins: spectrum.bins)
+        linear = LinearGrid(points: 1024, binWidth: spectrum.binWidth, bins: spectrum.bins)
         fftL = [Float](repeating: 0, count: settings.fftSize)
         fftR = [Float](repeating: 0, count: settings.fftSize)
         waveL = [Float](repeating: 0, count: 1 << 18)
@@ -93,6 +99,25 @@ final class AnalysisChain {
         spectrogram.push(spectrum.instant, floor: settings.spectrogramFloor)
         snap.spectrogram = spectrogram.image()
         snap.octave = octave.compute(spectrum.averaged, dt: dt)
+        snap.thirdOctave = thirdOctave.compute(spectrum.averaged, dt: dt)
+        linear.levels(spectrum.averaged, into: &linearLevels)
+        if linearPeaks.count != linearLevels.count {
+            linearPeaks = linearLevels
+        } else {
+            for i in 0..<linearLevels.count {
+                linearPeaks[i] = max(linearLevels[i], linearPeaks[i] - 15 * dt)
+            }
+        }
+        snap.linearSpectrum = SpectrumReadout(
+            frequencies: linear.frequencies,
+            levels: linearLevels,
+            peaks: linearPeaks,
+            peakFrequency: peak?.frequency,
+            peakLevel: peak?.level,
+            binWidth: spectrum.binWidth,
+            fftSize: size,
+            nyquist: sampleRate / 2
+        )
 
         snap.loudness = loudness.readout()
         let signalPresent = (snap.loudness.momentary ?? -200) > -60
@@ -247,14 +272,6 @@ final class SignalAnalyzer {
             guard let chain = self.chain else { return }
             if old.fftSize != newSettings.fftSize {
                 self.chain = AnalysisChain(sampleRate: chain.sampleRate, settings: newSettings, maxChunk: self.maxChunk)
-            } else if old.octave != newSettings.octave {
-                chain.octave = OctaveBandAnalyzer(
-                    resolution: newSettings.octave,
-                    binWidth: chain.spectrum.binWidth,
-                    bins: chain.spectrum.bins,
-                    sampleRate: chain.sampleRate,
-                    enbw: chain.spectrum.equivalentNoiseBandwidth
-                )
             }
         }
     }

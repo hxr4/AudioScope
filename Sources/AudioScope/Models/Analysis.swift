@@ -81,6 +81,8 @@ struct AnalysisSnapshot {
     var loudness = LoudnessReadout()
     var spectrum = SpectrumReadout()
     var octave: [BandLevel] = []
+    var thirdOctave: [BandLevel] = []
+    var linearSpectrum = SpectrumReadout()
     var waveform = WaveformReadout()
     var scope: [SIMD2<Float>] = []
     var spectrogram: CGImage?
@@ -101,7 +103,6 @@ enum OctaveResolution: String, CaseIterable, Identifiable {
 struct AnalyzerSettings: Equatable {
     var fftSize: Int = 8192
     var averaging: Float = 0.7
-    var octave: OctaveResolution = .third
     var waveformWindow: Double = 0.05
     var spectrogramFloor: Float = -120
     var scopeAGC: Bool = true

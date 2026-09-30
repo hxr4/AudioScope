@@ -14,6 +14,7 @@ struct SpectrumPlot: View {
     var minDB: Float = -140
     var maxDB: Float = 0
     var compact = false
+    var linear = false
 
     var body: some View {
         Canvas { context, size in
@@ -23,8 +24,11 @@ struct SpectrumPlot: View {
             let fMin = 20.0
             let fMax = max(spectrum.nyquist, 2000)
             func x(_ f: Double) -> CGFloat {
-                plot.minX + CGFloat(log(max(f, fMin) / fMin) / log(fMax / fMin)) * plot.width
+                if linear { return plot.minX + CGFloat(max(0, f) / fMax) * plot.width }
+                return plot.minX + CGFloat(log(max(f, fMin) / fMin) / log(fMax / fMin)) * plot.width
             }
+            let linearStep: Double = fMax > 60_000 ? 10_000 : (fMax > 30_000 ? 5_000 : 2_000)
+            let ticks = linear ? Array(stride(from: 0, through: fMax, by: linearStep)) : frequencyTicks
             func y(_ db: Float) -> CGFloat {
                 let clamped = max(minDB, min(maxDB, db))
                 return plot.minY + CGFloat((maxDB - clamped) / (maxDB - minDB)) * plot.height
@@ -40,7 +44,7 @@ struct SpectrumPlot: View {
                     context.draw(axisLabel("\(db)"), at: CGPoint(x: plot.minX - 4, y: yy), anchor: .trailing)
                 }
             }
-            for f in frequencyTicks where f <= fMax {
+            for f in ticks where f <= fMax {
                 let xx = x(f)
                 var line = Path()
                 line.move(to: CGPoint(x: xx, y: plot.minY))
@@ -55,7 +59,7 @@ struct SpectrumPlot: View {
             var curve = Path()
             var fill = Path()
             var started = false
-            for (i, f) in spectrum.frequencies.enumerated() where Double(f) >= fMin {
+            for (i, f) in spectrum.frequencies.enumerated() where linear || Double(f) >= fMin {
                 let point = CGPoint(x: x(Double(f)), y: y(spectrum.levels[i]))
                 if !started {
                     curve.move(to: point)
@@ -73,7 +77,7 @@ struct SpectrumPlot: View {
             if showPeaks, spectrum.peaks.count == spectrum.frequencies.count {
                 var peaks = Path()
                 var first = true
-                for (i, f) in spectrum.frequencies.enumerated() where Double(f) >= fMin {
+                for (i, f) in spectrum.frequencies.enumerated() where linear || Double(f) >= fMin {
                     let point = CGPoint(x: x(Double(f)), y: y(spectrum.peaks[i]))
                     if first { peaks.move(to: point); first = false } else { peaks.addLine(to: point) }
                 }

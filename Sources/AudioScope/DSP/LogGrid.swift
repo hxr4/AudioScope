@@ -69,3 +69,44 @@ struct LogGrid {
         }
     }
 }
+
+struct LinearGrid {
+    let frequencies: [Float]
+    private let low: [Int]
+    private let high: [Int]
+
+    init(points: Int, binWidth: Double, bins: Int) {
+        let columns = max(1, min(points, bins - 1))
+        let perColumn = Double(bins - 1) / Double(columns)
+        var frequencies: [Float] = []
+        var low: [Int] = []
+        var high: [Int] = []
+        for i in 0..<columns {
+            let a = 1 + Int((Double(i) * perColumn).rounded(.down))
+            let b = max(a, min(bins - 1, Int((Double(i + 1) * perColumn).rounded(.down))))
+            low.append(a)
+            high.append(b)
+            frequencies.append(Float(Double(a + b) / 2 * binWidth))
+        }
+        self.frequencies = frequencies
+        self.low = low
+        self.high = high
+    }
+
+    var count: Int { frequencies.count }
+
+    func levels(_ spectrum: [Float], into output: inout [Float]) {
+        if output.count != count {
+            output = [Float](repeating: -160, count: count)
+        }
+        spectrum.withUnsafeBufferPointer { pointer in
+            for i in 0..<count {
+                var value: Float = 0
+                for k in low[i]...high[i] where k < pointer.count && pointer[k] > value {
+                    value = pointer[k]
+                }
+                output[i] = value > 1e-16 ? max(-160, 10 * log10(value)) : -160
+            }
+        }
+    }
+}

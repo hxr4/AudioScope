@@ -3,18 +3,20 @@
 import SwiftUI
 
 enum SignalMode: String, CaseIterable, Identifiable {
-    case spectrum = "FFT"
-    case spectrogram = "SPECTROGRAM"
-    case waveform = "WAVEFORM"
+    case fft = "FFT"
+    case spectrum = "LOG SPECTRUM"
     case octave = "OCTAVE"
-    case stereo = "STEREO"
+    case third = "1/3 OCTAVE"
+    case spectrogram = "SPECTROGRAM"
+    case stereo = "GONIOMETER"
+    case waveform = "WAVEFORM"
 
     var id: String { rawValue }
 }
 
 struct SignalView: View {
     @Environment(AppModel.self) private var model
-    @State private var mode: SignalMode = .spectrum
+    @AppStorage("signalMode") private var mode: SignalMode = .spectrum
 
     var body: some View {
         let snapshot = model.capture.snapshot
@@ -54,6 +56,9 @@ struct SignalView: View {
     @ViewBuilder
     private func plot(_ snapshot: AnalysisSnapshot) -> some View {
         switch mode {
+        case .fft:
+            SpectrumPlot(spectrum: snapshot.linearSpectrum, linear: true)
+                .padding(8)
         case .spectrum:
             SpectrumPlot(spectrum: snapshot.spectrum)
                 .padding(8)
@@ -65,6 +70,9 @@ struct SignalView: View {
                 .padding(8)
         case .octave:
             OctavePlot(bands: snapshot.octave)
+                .padding(8)
+        case .third:
+            OctavePlot(bands: snapshot.thirdOctave)
                 .padding(8)
         case .stereo:
             HStack(spacing: 16) {
@@ -91,6 +99,9 @@ struct SignalView: View {
     private func caption(_ snapshot: AnalysisSnapshot) -> String {
         let s = snapshot.spectrum
         switch mode {
+        case .fft:
+            guard s.fftSize > 0 else { return "—" }
+            return "Hann window · FFT \(s.fftSize) · \(String(format: "%.2f", s.binWidth)) Hz/bin · linear frequency, max of bins per column · same averaged spectrum as every other view"
         case .spectrum:
             guard s.fftSize > 0 else { return "—" }
             return "Hann window · FFT \(s.fftSize) · \(String(format: "%.2f", s.binWidth)) Hz/bin · mean of L/R power · 0 dB = full-scale sine · faint trace = peak hold"
@@ -98,8 +109,8 @@ struct SignalView: View {
             return "Instantaneous power, log frequency 20 Hz – \(Fmt.frequency(s.nyquist) ?? "") · floor \(Int(model.capture.settings.spectrogramFloor)) dBFS · newest on the right"
         case .waveform:
             return String(format: "Min/max envelope of the last %.0f ms per channel · ±1.0 = full scale", snapshot.waveform.window * 1000)
-        case .octave:
-            return "\(model.capture.settings.octave.rawValue)-octave bands summed from the averaged FFT (ENBW-corrected) · grey = narrower than two FFT bins, not resolved"
+        case .octave, .third:
+            return "\(mode == .octave ? "1/1" : "1/3")-octave bands summed from the averaged FFT (ENBW-corrected) · grey = narrower than two FFT bins, not resolved"
         case .stereo:
             return "Last 2048 frames · \(model.capture.settings.scopeAGC ? "auto-gain on" : "fixed scale")"
         }
@@ -191,7 +202,7 @@ struct SignalToolbar: View {
     private var settingsMenus: some View {
         let settings = model.capture.settings
         switch mode {
-        case .spectrum, .spectrogram, .octave:
+        case .fft, .spectrum, .spectrogram, .octave, .third:
             Menu {
                 ForEach([4096, 8192, 16384, 32768], id: \.self) { size in
                     Button("\(size)\(size == settings.fftSize ? " ✓" : "")") { update { $0.fftSize = size } }
@@ -210,9 +221,6 @@ struct SignalToolbar: View {
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
-            if mode == .octave {
-                SegmentPicker(options: OctaveResolution.allCases, selection: Binding(get: { settings.octave }, set: { value in update { $0.octave = value } })) { $0.rawValue }
-            }
             if mode == .spectrogram {
                 Menu {
                     ForEach([-90, -120, -140], id: \.self) { floor in
