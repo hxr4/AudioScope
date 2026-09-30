@@ -11,7 +11,7 @@ enum Confidence: String, Codable, CaseIterable, Hashable {
 
     var label: String {
         switch self {
-        case .direct: return "DIRECT"
+        case .direct: return "MEASURED"
         case .derived: return "DERIVED"
         case .inferred: return "INFERRED"
         case .unknown: return "UNKNOWN"
@@ -21,17 +21,17 @@ enum Confidence: String, Codable, CaseIterable, Hashable {
 
     var short: String {
         switch self {
-        case .direct: return "DIR"
-        case .derived: return "DER"
-        case .inferred: return "INF"
-        case .unknown: return "UNK"
-        case .notObservable: return "N/O"
+        case .direct: return "MEASURED"
+        case .derived: return "DERIVED"
+        case .inferred: return "INFERRED"
+        case .unknown: return "UNKNOWN"
+        case .notObservable: return "N/OBS"
         }
     }
 
     var meaning: String {
         switch self {
-        case .direct: return "Reported explicitly by Core Audio, the device driver, or the source application."
+        case .direct: return "Read directly from Core Audio, the device driver, or the source application."
         case .derived: return "Calculated from captured PCM, or computed from directly reported values."
         case .inferred: return "Deduced by correlating several observations. Evidence, not proof."
         case .unknown: return "Could not be observed reliably."
