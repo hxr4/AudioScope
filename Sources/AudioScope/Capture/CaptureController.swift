@@ -60,7 +60,10 @@ final class CaptureController {
     var isRunning: Bool { state == .running }
 
     var probablyMissingPermission: Bool {
-        state == .running && snapshot.levels.silentSeconds > 3
+        guard state == .running else { return false }
+        if snapshot.levels.silentSeconds > 3 { return true }
+        guard let startedAt else { return false }
+        return Date().timeIntervalSince(startedAt) > 4 && snapshot.framesAnalysed == 0
     }
 
     private(set) var starting = false

@@ -167,7 +167,7 @@ struct StatusBar: View {
             Text("CLIENTS \(model.processes.activeOutputClients.count)").font(Theme.mono(9.5)).foregroundStyle(Theme.label)
             Spacer()
             if model.capture.probablyMissingPermission {
-                Text("TAP SILENT — if audio is playing, allow AudioScope under Privacy & Security › Screen & System Audio Recording")
+                Text(model.capture.snapshot.framesAnalysed == 0 ? "TAP DELIVERING NO AUDIO — allow AudioScope under Privacy & Security › Screen & System Audio Recording" : "TAP SILENT — if audio is playing, allow AudioScope under Privacy & Security › Screen & System Audio Recording")
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(Theme.amber)
                     .lineLimit(1)
