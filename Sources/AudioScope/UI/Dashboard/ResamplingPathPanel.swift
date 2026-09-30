@@ -7,158 +7,193 @@ struct RatePathNode: Identifiable {
     let stage: String
     let name: String
     let rate: Double?
-    let detail: String?
+    let depth: String?
+    let channels: Int?
     let provenance: Provenance
+}
+
+enum RateHop {
+    case noRateChange(String)
+    case resampled(from: Double?, to: Double?, evidence: String, confidence: Confidence)
+    case unknown(String)
+
+    var label: String {
+        switch self {
+        case .noRateChange: return "NO RATE CONVERSION"
+        case .resampled(let a, let b, _, _):
+            guard let a, let b else { return "RESAMPLED" }
+            return "RESAMPLED \(Fmt.number(a / 1000)) → \(Fmt.number(b / 1000))"
+        case .unknown: return "UNKNOWN"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .noRateChange(let d), .unknown(let d): return d
+        case .resampled(_, _, let evidence, _): return evidence
+        }
+    }
+
+    var confidence: Confidence {
+        switch self {
+        case .noRateChange: return .derived
+        case .resampled(_, _, _, let c): return c
+        case .unknown: return .unknown
+        }
+    }
+
+    var color: Color {
+        switch self {
+        case .noRateChange: return Theme.value
+        case .resampled: return Theme.amber
+        case .unknown: return Theme.unknown
+        }
+    }
 }
 
 enum ResamplingPath {
     static let conversionIDs: Set<String> = ["src-app", "src-hal", "src-somewhere"]
 
     static func nodes(item: NowPlayingItem?, device: DeviceSnapshot?) -> [RatePathNode] {
-        var nodes: [RatePathNode] = []
         let sourceName = [item?.service.value, item?.codec.value].compactMap { $0 }.joined(separator: " / ")
-        nodes.append(RatePathNode(
-            id: "source",
-            stage: "SOURCE",
-            name: sourceName.isEmpty ? (item?.appName ?? "No source") : sourceName,
-            rate: item?.sampleRate.value,
-            detail: item?.container.value,
-            provenance: item?.sampleRate.value != nil ? item!.sampleRate.provenance : .unknown(item == nil ? "No source reports playback" : "\(item!.appName) does not expose its source sample rate")
-        ))
-        nodes.append(RatePathNode(
-            id: "mix",
-            stage: "MIX",
-            name: "\(item?.appName ?? "Application") mix",
-            rate: item?.mixRate.value,
-            detail: nil,
-            provenance: item?.mixRate.value != nil ? item!.mixRate.provenance : .unknown("The application's internal mix rate is not exposed")
-        ))
-        nodes.append(RatePathNode(
-            id: "output",
-            stage: "OUTPUT",
-            name: "Core Audio",
-            rate: device?.nominalRate,
-            detail: device?.primaryStream?.virtualFormat?.depthLabel,
-            provenance: device?.nominalRate != nil ? .hal("kAudioDevicePropertyNominalSampleRate") : .unknown("No default output device")
-        ))
-        nodes.append(RatePathNode(
-            id: "device",
-            stage: "DEVICE",
-            name: device?.name ?? "Output device",
-            rate: device?.primaryStream?.physicalFormat?.sampleRate ?? device?.nominalRate,
-            detail: device?.primaryStream?.physicalFormat?.depthLabel,
-            provenance: device?.primaryStream?.physicalFormat != nil ? .hal("kAudioStreamPropertyPhysicalFormat") : .unknown("Physical format unreadable")
-        ))
-        return nodes
+        let virtual = device?.primaryStream?.virtualFormat
+        let physical = device?.primaryStream?.physicalFormat
+        return [
+            RatePathNode(
+                id: "source",
+                stage: "SOURCE",
+                name: sourceName.isEmpty ? (item?.appName ?? "No source") : sourceName,
+                rate: item?.sampleRate.value,
+                depth: item?.bitDepth.value.map { "\($0)-bit" },
+                channels: item?.channels.value,
+                provenance: item?.sampleRate.value != nil ? item!.sampleRate.provenance : .unknown(item == nil ? "No source reports playback" : "\(item!.appName) does not expose its source sample rate")
+            ),
+            RatePathNode(
+                id: "app",
+                stage: "APP OUTPUT",
+                name: "\(item?.appName ?? "Application") render",
+                rate: item?.mixRate.value,
+                depth: nil,
+                channels: nil,
+                provenance: item?.mixRate.value != nil ? item!.mixRate.provenance : .unknown("The application's render rate is private to the application")
+            ),
+            RatePathNode(
+                id: "mix",
+                stage: "SYSTEM MIX",
+                name: "Core Audio HAL",
+                rate: device?.nominalRate,
+                depth: virtual?.depthLabel,
+                channels: virtual.map { Int($0.channels) },
+                provenance: device?.nominalRate != nil ? .hal("kAudioDevicePropertyNominalSampleRate · kAudioStreamPropertyVirtualFormat") : .unknown("No default output device")
+            ),
+            RatePathNode(
+                id: "dac",
+                stage: "DAC",
+                name: device?.name ?? "Output device",
+                rate: physical?.sampleRate ?? device?.nominalRate,
+                depth: physical?.depthLabel,
+                channels: physical.map { Int($0.channels) },
+                provenance: physical != nil ? .hal("kAudioStreamPropertyPhysicalFormat") : .unknown("Physical format unreadable")
+            )
+        ]
+    }
+
+    static func hops(_ nodes: [RatePathNode], conversions: [Transformation]) -> [RateHop] {
+        guard nodes.count > 1 else { return [] }
+        return (0..<(nodes.count - 1)).map { i in
+            let a = nodes[i]
+            let b = nodes[i + 1]
+            let evidenced: Transformation?
+            switch (a.id, b.id) {
+            case ("source", "app"): evidenced = conversions.first { $0.id == "src-app" }
+            case ("app", "mix"): evidenced = conversions.first { $0.id == "src-hal" || $0.id == "src-somewhere" }
+            default: evidenced = nil
+            }
+            if let evidenced {
+                return .resampled(from: a.rate, to: b.rate, evidence: evidenced.evidence, confidence: evidenced.confidence)
+            }
+            guard let x = a.rate, let y = b.rate else {
+                return .unknown("\(a.rate == nil ? a.stage : b.stage) rate is not observable, so no statement about conversion is possible here.")
+            }
+            if abs(x - y) > 0.5 {
+                return .resampled(from: x, to: y, evidence: "Reported rates differ (\(Fmt.rate(x) ?? "") → \(Fmt.rate(y) ?? "")); a sample-rate conversion must occur between these stages.", confidence: .derived)
+            }
+            return .noRateChange("Both stages report \(Fmt.rate(x) ?? ""); no rate conversion is required. Word-length or level changes may still occur.")
+        }
+    }
+
+    static func compact(_ nodes: [RatePathNode]) -> String {
+        nodes.map { $0.rate.map { Fmt.number($0 / 1000) } ?? "?" }.joined(separator: " → ") + " kHz"
     }
 }
 
 struct ResamplingPathPanel: View {
     let pipeline: Pipeline
     let device: DeviceSnapshot?
-    @State private var expanded = false
 
     var body: some View {
         let nodes = ResamplingPath.nodes(item: pipeline.focus, device: device)
         let conversions = pipeline.transformations.filter { ResamplingPath.conversionIDs.contains($0.id) }
-        let unknownStages = nodes.filter { $0.rate == nil }.count
-        Panel("Resampling", detail: expanded ? "collapse" : "expand") {
+        let hops = ResamplingPath.hops(nodes, conversions: conversions)
+        Cell("Signal Path", detail: ResamplingPath.compact(nodes)) {
             HStack(alignment: .top, spacing: 0) {
                 ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
-                            Text(node.stage).font(.system(size: 8.5, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.label)
+                            QuietLabel(node.stage)
                             ConfidenceTag(confidence: node.rate == nil ? .unknown : node.provenance.confidence)
                         }
-                        Text(node.rate.map { String(format: "%.1f kHz", $0 / 1000) } ?? "? kHz")
-                            .font(Theme.mono(15, weight: .medium))
+                        Text(node.rate.map { "\(Fmt.number($0 / 1000)) kHz" } ?? "? kHz")
+                            .font(Theme.mono(16, weight: .medium))
                             .foregroundStyle(node.rate == nil ? Theme.unknown : Theme.value)
-                        Text(node.name).font(Theme.ui(10)).foregroundStyle(Theme.label).lineLimit(1)
+                        Text([node.depth, node.channels.map { "\($0) ch" }].compactMap { $0 }.joined(separator: " · ").ifEmpty("depth ?"))
+                            .font(Theme.mono(9.5)).foregroundStyle(Theme.label).lineLimit(1)
+                        Text(node.name).font(Theme.ui(10)).foregroundStyle(Theme.faint).lineLimit(1)
                     }
                     .help(node.provenance.tooltip)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if index < nodes.count - 1 {
-                        arrow(between: nodes[index], and: nodes[index + 1], conversions: conversions)
+                    if index < hops.count {
+                        HopView(hop: hops[index])
                     }
                 }
             }
-            HStack(spacing: 8) {
-                Text(conversions.isEmpty ? "NO CONVERSION SUPPORTED BY EVIDENCE" : "\(conversions.count) FORMAT CONVERSION\(conversions.count == 1 ? "" : "S")")
-                    .font(.system(size: 10, weight: .bold)).tracking(0.8)
-                    .foregroundStyle(conversions.isEmpty ? Theme.green : Theme.amber)
-                if unknownStages > 0 {
-                    Text("· \(unknownStages) stage\(unknownStages == 1 ? "" : "s") not observable, so this is a lower bound")
-                        .font(Theme.ui(10)).foregroundStyle(Theme.faint)
-                }
-                Spacer()
-                Button(expanded ? "Hide format path" : "Show format path") { expanded.toggle() }
-                    .buttonStyle(.plain)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Theme.lime)
-            }
-            .padding(.top, 8)
-            if expanded {
+            if let device {
                 Hairline().padding(.vertical, 8)
-                HStack(alignment: .top, spacing: 24) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("FORMAT PATH").font(.system(size: 8.5, weight: .semibold)).tracking(1).foregroundStyle(Theme.faint)
-                        ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
-                            HStack(spacing: 8) {
-                                Text(node.name).font(Theme.ui(11)).foregroundStyle(Theme.value).frame(width: 170, alignment: .leading)
-                                Text(node.rate.map { "\(Int($0.rounded())) Hz" } ?? "unknown").font(Theme.mono(11)).foregroundStyle(node.rate == nil ? Theme.unknown : Theme.value)
-                                if let detail = node.detail { Text(detail).font(Theme.mono(10)).foregroundStyle(Theme.label) }
-                                Spacer()
-                                ConfidenceTag(confidence: node.rate == nil ? .unknown : node.provenance.confidence, long: true)
-                            }
-                            if index < nodes.count - 1 {
-                                Text("↓").font(Theme.mono(10)).foregroundStyle(Theme.faint).padding(.leading, 60)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("CONVERSIONS").font(.system(size: 8.5, weight: .semibold)).tracking(1).foregroundStyle(Theme.faint)
-                        if conversions.isEmpty {
-                            Text("None supported by the available evidence. Unknown stages may still convert.").font(Theme.ui(10.5)).foregroundStyle(Theme.label)
-                        }
-                        ForEach(conversions) { t in
-                            VStack(alignment: .leading, spacing: 1) {
-                                HStack {
-                                    Text(t.title).font(Theme.mono(11, weight: .medium)).foregroundStyle(Theme.amber)
-                                    Spacer()
-                                    ConfidenceTag(confidence: t.confidence, long: true)
-                                }
-                                Text(t.evidence).font(Theme.ui(10)).foregroundStyle(Theme.label).fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                    }
-                    .frame(maxWidth: .infinity)
+                HStack(alignment: .top, spacing: 18) {
+                    detail("TRANSPORT", device.transportName)
+                    detail("CLOCK", device.clockSourceName ?? (device.clockDomain.map { "domain \($0)" } ?? "not reported"))
+                    detail("BUFFER", Fmt.frames(device.bufferFrames, rate: device.nominalRate) ?? "—")
+                    detail("LATENCY", Fmt.frames(device.totalLatencyFrames, rate: device.nominalRate) ?? "—")
+                    detail("SAFETY", Fmt.frames(device.safetyOffset, rate: device.nominalRate) ?? "—")
+                    detail("CONVERSION STAGES", conversions.isEmpty ? "none evidenced" : "\(conversions.count) evidenced")
+                    Spacer(minLength: 0)
                 }
             }
+            Text("Bit-perfect delivery is not claimed: Core Audio mixes in 32-bit float, and application-side processing is not observable. UNKNOWN stages may convert.")
+                .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 6).fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func arrow(between a: RatePathNode, and b: RatePathNode, conversions: [Transformation]) -> some View {
-        let changed: Bool
-        if let x = a.rate, let y = b.rate { changed = abs(x - y) > 0.5 } else { changed = false }
-        let evidenced: Transformation?
-        switch (a.id, b.id) {
-        case ("source", "mix"): evidenced = conversions.first { $0.id == "src-app" }
-        case ("mix", "output"): evidenced = conversions.first { $0.id == "src-hal" || $0.id == "src-somewhere" }
-        default: evidenced = nil
+    private func detail(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            QuietLabel(label)
+            Text(value).font(Theme.mono(10)).foregroundStyle(Theme.value).lineLimit(1)
         }
-        let color = evidenced != nil ? Theme.amber : (changed ? Theme.label : Theme.faint)
-        return VStack(spacing: 2) {
-            Text("───→").font(Theme.mono(11)).foregroundStyle(color)
-            if let evidenced {
-                Text(evidenced.confidence.short).font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.color(evidenced.confidence))
-            } else if a.rate == nil || b.rate == nil {
-                Text("?").font(Theme.mono(9)).foregroundStyle(Theme.faint)
-            }
+    }
+}
+
+struct HopView: View {
+    let hop: RateHop
+
+    var body: some View {
+        VStack(spacing: 2) {
+            Text("→").font(Theme.mono(13)).foregroundStyle(hop.color)
+            Text(hop.label).font(.system(size: 8, weight: .semibold, design: .monospaced)).foregroundStyle(hop.color).multilineTextAlignment(.center).lineLimit(2)
+            ConfidenceTag(confidence: hop.confidence)
         }
-        .frame(width: 48)
-        .padding(.top, 14)
-        .help(evidenced?.evidence ?? (a.rate == nil || b.rate == nil ? "At least one rate is not observable; no conversion can be claimed here." : "Rates match; no conversion is required at this step."))
+        .frame(width: 92)
+        .padding(.top, 10)
+        .help(hop.detail)
     }
 }
 
