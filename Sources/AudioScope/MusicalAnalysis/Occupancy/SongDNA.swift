@@ -89,41 +89,37 @@ final class SongDNA {
 
     var seconds: Double { Double(hops) * hopSeconds }
 
-    func entries(quality: Double) -> (entries: [DNAEntry], characteristics: [String]) {
-        guard mixEnergy > 0, seconds >= 5 else { return ([], []) }
-        let coverage = min(1, seconds / 30)
+    func entries(vocalClarity: EvidenceFactor?) -> [DNAEntry] {
+        guard mixEnergy > 0, seconds >= 5 else { return [] }
+        let input = "Captured system mix at the analysis rate"
+        let window = String(format: "Whole track so far · %.1f s", seconds)
+        let time = EvidenceFactor.duration(seconds, target: 60)
+        func measured(_ algorithm: String, count: Int, minimum: Int = 1, limitations: [String] = []) -> Evidence {
+            Evidence(.derived, algorithm: algorithm, input: input, window: window, samples: count, minimumSamples: minimum, factors: [time], limitations: limitations)
+        }
         let sorted = shortTerm.sorted()
-        let spread = sorted.count >= 3 ? MusicMath.percentile(sorted, 0.95) - MusicMath.percentile(sorted, 0.1) : 0
+        let spread = sorted.count >= 3 ? MusicMath.percentile(sorted, 0.95) - MusicMath.percentile(sorted, 0.1) : nil
         let vocalShare = vocalEnergy / mixEnergy
         let bassShare = bassEnergy / mixEnergy
         let onsetRate = Double(onsets) / seconds
-        let widthDB = sideEnergy > 0 ? 10 * log10(sideEnergy / mixEnergy) : -60
+        let widthDB = sideEnergy > 0 ? 10 * log10(sideEnergy / mixEnergy) : nil
         let harmonic = harmonicWeighted / mixEnergy
-        let airDB = airEnergy > 0 ? 10 * log10(airEnergy / mixEnergy) : -80
-
-        func clamp(_ v: Double) -> Double { max(0, min(1, v)) }
         var entries = [
-            DNAEntry(name: "DYNAMICS", value: clamp(spread / 20), detail: String(format: "3 s level spread P10–P95 %.1f dB (0–20 dB scale)", spread), assessment: .derived(coverage, "Measured on the captured mix.")),
-            DNAEntry(name: "VOCAL PRESENCE", value: clamp(vocalShare / 0.4), detail: String(format: "Vocal-stem estimate holds %.0f%% of mix energy (0–40%% scale)", vocalShare * 100), assessment: .inferred(quality * coverage, "Depends on the stem separator's vocal estimate.")),
-            DNAEntry(name: "BASS ENERGY", value: clamp(bassShare / 0.6), detail: String(format: "%.0f%% of energy below 250 Hz (0–60%% scale)", bassShare * 100), assessment: .derived(coverage, "Measured on the captured mix.")),
-            DNAEntry(name: "TRANSIENT DENSITY", value: clamp(onsetRate / 8), detail: String(format: "%.1f spectral-flux onsets per second (0–8 scale)", onsetRate), assessment: .derived(coverage * 0.8, "Peak-picked positive spectral flux with an adaptive threshold.")),
-            DNAEntry(name: "STEREO WIDTH", value: clamp((widthDB + 30) / 30), detail: String(format: "Side energy %.1f dB relative to mid (−30–0 dB scale)", widthDB), assessment: .derived(coverage, "Measured on the captured mix."))
+            DNAEntry(name: "LEVEL SPREAD", value: spread.map { String(format: "%.1f dB", $0) } ?? "—", evidence: spread == nil ? .unknown("Needs three 3 s blocks") : measured("P10–P95 of 3 s mean-square levels of the mid signal", count: sorted.count, minimum: 3)),
+            DNAEntry(name: "LOW-FREQUENCY SHARE", value: String(format: "%.0f %% below 250 Hz", bassShare * 100), evidence: measured("Mid-signal energy below 250 Hz over total energy", count: hops)),
+            DNAEntry(name: "ONSET RATE", value: String(format: "%.1f /s", onsetRate), evidence: measured("Peak-picked positive log-spectral flux, adaptive threshold 1.5 × local mean", count: hops, limitations: ["Soft onsets and dense textures are under-counted."])),
+            DNAEntry(name: "SIDE / MID", value: widthDB.map { String(format: "%.1f dB", $0) } ?? "mono", evidence: measured("Side energy relative to mid energy", count: hops)),
+            DNAEntry(name: "TONAL SHARE", value: String(format: "%.0f %%", harmonic * 100), evidence: Evidence(.inferred, algorithm: "Energy-weighted harmonic mask from median-filter harmonic/percussive separation", input: input, window: window, samples: hops, factors: [time], limitations: ["Depends on the median-filter context length; sustained noise counts as tonal."]))
         ]
-        entries.append(DNAEntry(name: "HARMONIC DENSITY", value: clamp((harmonic - 0.3) / 0.65), detail: String(format: "%.0f%% of energy in the harmonic (tonal) component (30–95%% scale)", harmonic * 100), assessment: .derived(coverage * 0.8, "Share of the harmonic mask from median-filter separation.")))
+        var vocalFactors = [time]
+        if let vocalClarity { vocalFactors.append(vocalClarity) }
+        entries.append(DNAEntry(name: "VOCAL-STEM SHARE", value: String(format: "%.0f %%", vocalShare * 100), evidence: Evidence(.inferred, algorithm: "Estimated vocal-stem energy over mix energy", input: "Estimated vocal stem (DSP separation)", window: window, samples: hops, factors: vocalFactors, limitations: ["Centred harmonic instruments leak into the vocal estimate."])))
         if airAvailable {
-            entries.append(DNAEntry(name: "AIR", value: clamp((airDB + 50) / 35), detail: String(format: "Energy above 10 kHz %.1f dB relative to total (−50 to −15 dB scale)", airDB), assessment: .derived(coverage, "Measured on the captured mix.")))
+            let airDB = airEnergy > 0 ? 10 * log10(airEnergy / mixEnergy) : nil
+            entries.append(DNAEntry(name: "ENERGY ABOVE 10 kHz", value: airDB.map { String(format: "%.1f dB", $0) } ?? "none", evidence: measured("Energy above 10 kHz relative to total", count: hops)))
         } else {
-            entries.append(DNAEntry(name: "AIR", value: 0, detail: "Analysis rate too low to measure above 10 kHz", assessment: .unknown("Not observable at this analysis rate.")))
+            entries.append(DNAEntry(name: "ENERGY ABOVE 10 kHz", value: "—", evidence: .unobservable("Analysis rate too low to observe above 10 kHz.")))
         }
-
-        var notes: [String] = []
-        if vocalShare >= 0.25 { notes.append("Dense vocal mix (centred harmonic content)") }
-        if harmonic >= 0.8 { notes.append("Predominantly tonal content") } else if harmonic < 0.5 { notes.append("Strongly percussive content") }
-        if widthDB > -8 { notes.append("Wide stereo field") } else if widthDB < -25 { notes.append("Narrow, near-mono stereo field") }
-        if onsetRate >= 5 { notes.append("High transient activity") } else if onsetRate < 1.5 { notes.append("Low transient activity") }
-        if bassShare >= 0.45 { notes.append("Strong low-end energy") } else if bassShare < 0.15 { notes.append("Light low-end energy") } else { notes.append("Moderate low-end extension") }
-        if airAvailable && airDB > -22 { notes.append("Bright top end above 10 kHz") }
-        if spread >= 12 { notes.append("Large level contrast between sections") } else if spread < 4 { notes.append("Consistent level throughout") }
-        return (entries, notes)
+        return entries
     }
 }

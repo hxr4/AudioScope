@@ -2,10 +2,12 @@
 
 import Accelerate
 import ASRing
+import CoreGraphics
 import Foundation
 
 final class MusicalAnalysisEngine {
     var onSnapshot: ((MusicalSnapshot) -> Void)?
+    var onArchive: ((TrackAnalysisSummary, MusicalSnapshot) -> Void)?
 
     let inputRing: OpaquePointer
     private let queue = DispatchQueue(label: "in.hariforreal.audioscope.musical", qos: .utility)
@@ -23,12 +25,16 @@ final class MusicalAnalysisEngine {
     private var harmonicAnalyzer: HarmonicAnalyzer?
     private var analyzers: [StemKind: VocalAnalyzer] = [:]
     private var meters: [StemKind: StemMeter] = [:]
+    private var character: [StemKind: StemCharacterAccumulator] = [:]
     private var occupancy: FrequencyOccupancy?
     private let dna = SongDNA()
-    private var centroid: [StemKind: (weighted: Double, energy: Double, rolloff: Double, hops: Int)] = [:]
+    private var spectrogram: SpectrogramRenderer?
+    private var spectrogramPeak: Float = 1e-12
     private var selected: StemKind = .vocals
     private var analysedFrames = 0
+    private var hopSeconds = 0.0
     private var trackTitle: String?
+    private var trackArtist: String?
     private var recent: [TrackAnalysisSummary] = []
     private var lastPublish = 0.0
     private var scratch: [Float]
@@ -59,7 +65,7 @@ final class MusicalAnalysisEngine {
         return 1
     }
 
-    func configure(captureRate rate: Double, title: String?) {
+    func configure(captureRate rate: Double, title: String?, artist: String?) {
         queue.async {
             self.captureRate = rate
             let factor = MusicalAnalysisEngine.analysisFactor(for: rate)
@@ -77,7 +83,7 @@ final class MusicalAnalysisEngine {
                 self.trackers[source] = YINPitchTracker(sampleRate: self.pitchRate, range: source.pitchRange)
             }
             self.configured = true
-            self.resetAnalysis(title: title, archive: false)
+            self.resetAnalysis(title: title, artist: artist, archive: false)
             as_ring_reset(self.inputRing)
             self.startTimerIfNeeded()
         }
@@ -104,26 +110,40 @@ final class MusicalAnalysisEngine {
     func select(_ stem: StemKind) {
         queue.async {
             self.selected = stem
+            self.makeSpectrogram()
             self.publish(force: true)
         }
     }
 
-    func newTrack(title: String?) {
+    func newTrack(title: String?, artist: String?) {
         queue.async {
             guard self.configured else {
                 self.trackTitle = title
+                self.trackArtist = artist
                 return
             }
-            self.resetAnalysis(title: title, archive: true)
+            self.resetAnalysis(title: title, artist: artist, archive: true)
         }
     }
 
-    private func resetAnalysis(title: String?, archive: Bool) {
-        if archive, let summary = trackSummary() {
-            recent.insert(summary, at: 0)
-            if recent.count > 12 { recent.removeLast(recent.count - 12) }
+    private func makeSpectrogram() {
+        let size = analysisRate > 30_000 ? 4096 : 2048
+        let rate = analysisRate > 0 ? analysisRate : 48_000
+        spectrogram = SpectrogramRenderer(width: 360, height: 160, binWidth: rate / Double(size), bins: size / 2, sampleRate: rate)
+        spectrogramPeak = 1e-12
+    }
+
+    private func resetAnalysis(title: String?, artist: String?, archive: Bool) {
+        if archive, analysedFrames > 0 {
+            let snapshot = snapshot(for: .vocals, archived: true)
+            if let summary = trackSummary(snapshot) {
+                recent.insert(summary, at: 0)
+                if recent.count > 12 { recent.removeLast(recent.count - 12) }
+                onArchive?(summary, snapshot)
+            }
         }
         trackTitle = title
+        trackArtist = artist
         separator.reset()
         inputDecimatorL.reset()
         inputDecimatorR.reset()
@@ -132,42 +152,38 @@ final class MusicalAnalysisEngine {
         let fps = trackers[.vocals]?.framesPerSecond ?? 94
         analyzers = [:]
         for source in MusicalAnalysisEngine.pitchedSources {
-            analyzers[source] = VocalAnalyzer(source: source, fps: fps, sourceFactor: sourceFactor(source))
+            analyzers[source] = VocalAnalyzer(source: source, fps: fps)
         }
         meters = [:]
+        character = [:]
         for stem in [StemKind.fullMix] + separator.stems {
             meters[stem] = StemMeter(stem: stem, sampleRate: analysisRate > 0 ? analysisRate : 48_000)
+            character[stem] = StemCharacterAccumulator()
         }
         let size = analysisRate > 30_000 ? 4096 : 2048
         occupancy = FrequencyOccupancy(binWidth: analysisRate / Double(size), bins: size / 2, nyquist: analysisRate / 2)
         dna.reset()
-        centroid = [:]
+        makeSpectrogram()
         analysedFrames = 0
         publish(force: true)
     }
 
-    private func trackSummary() -> TrackAnalysisSummary? {
-        guard analysedFrames > 0, let analyzer = analyzers[.vocals] else { return nil }
-        let summary = analyzer.summarize()
-        guard let stats = summary.pitch else { return nil }
+    private func trackSummary(_ s: MusicalSnapshot) -> TrackAnalysisSummary? {
+        guard s.analysedSeconds >= 5 else { return nil }
+        var range: String?
+        if let bound = s.pitch?.bestRange, let low = bound.low, let high = bound.high, let span = bound.spanSemitones {
+            range = String(format: "%@–%@ · %.0f st %@", MusicMath.noteName(low.hz), MusicMath.noteName(high.hz), span, bound.state.rawValue.lowercased())
+        }
         return TrackAnalysisSummary(
-            title: trackTitle ?? "Untitled capture",
-            analysedSeconds: Double(analysedFrames) / max(analysisRate, 1),
-            medianF0: stats.medianHz,
-            spanSemitones: stats.spanSemitones,
-            profile: summary.profile?.label,
-            events: summary.events.count,
+            title: s.trackTitle ?? "Untitled capture",
+            artist: s.trackArtist,
+            analysedSeconds: s.analysedSeconds,
+            observedRange: range,
+            medianF0: s.pitch?.medianHz,
+            vocalCoverage: s.pitch?.voicedCoverage,
+            events: s.events.count,
             finishedAt: Date()
         )
-    }
-
-    private func sourceFactor(_ source: StemKind) -> Double {
-        switch source {
-        case .fullMix: return 0.5
-        case .vocals: return 0.4 + 0.6 * separator.quality
-        case .bass: return 0.3 + 0.6 * separator.quality
-        default: return 0.25 + 0.5 * separator.quality
-        }
     }
 
     private func tick() {
@@ -212,18 +228,23 @@ final class MusicalAnalysisEngine {
 
     private func consume(_ hop: SeparationHop) {
         let mix = StereoBlock(left: hop.mixLeft, right: hop.mixRight)
+        hopSeconds = Double(hop.mixLeft.count) / max(analysisRate, 1)
         meters[.fullMix]?.process(mix)
         for (stem, block) in hop.stems {
             meters[stem]?.process(block)
         }
         occupancy?.accumulate(stem: .fullMix, power: hop.mixMidPower)
+        character[.fullMix]?.accumulate(power: hop.mixMidPower, maskWeight: nil, binWidth: hop.binWidth, hopSeconds: hopSeconds)
         for (stem, power) in hop.stemPower {
             occupancy?.accumulate(stem: stem, power: power)
+            character[stem]?.accumulate(power: power, maskWeight: hop.stemMaskWeight[stem], binWidth: hop.binWidth, hopSeconds: hopSeconds)
         }
         dna.accumulate(hop, sampleRate: analysisRate)
-        accumulateSpectral(.fullMix, power: hop.mixMidPower, binWidth: hop.binWidth)
-        for (stem, power) in hop.stemPower {
-            accumulateSpectral(stem, power: power, binWidth: hop.binWidth)
+        if let power = selected == .fullMix ? hop.mixMidPower : hop.stemPower[selected], let spectrogram {
+            let peak = power.max() ?? 0
+            spectrogramPeak = max(spectrogramPeak * 0.9995, peak)
+            let scale = 1 / max(spectrogramPeak, 1e-20)
+            spectrogram.push(power.map { $0 * scale }, floor: -80)
         }
 
         for source in MusicalAnalysisEngine.pitchedSources {
@@ -248,103 +269,100 @@ final class MusicalAnalysisEngine {
         }
     }
 
-    private func accumulateSpectral(_ stem: StemKind, power: [Float], binWidth: Double) {
-        var total = 0.0
-        var weighted = 0.0
-        for k in 1..<power.count {
-            let p = Double(power[k])
-            total += p
-            weighted += p * Double(k) * binWidth
-        }
-        guard total > 1e-12 else { return }
-        var cumulative = 0.0
-        var rolloff = 0.0
-        for k in 1..<power.count {
-            cumulative += Double(power[k])
-            if cumulative >= 0.85 * total {
-                rolloff = Double(k) * binWidth
-                break
-            }
-        }
-        var entry = centroid[stem] ?? (0, 0, 0, 0)
-        entry.weighted += weighted
-        entry.energy += total
-        entry.rolloff += rolloff * total
-        entry.hops += 1
-        centroid[stem] = entry
-    }
-
     private func publish(force: Bool) {
         let now = CFAbsoluteTimeGetCurrent()
         guard force || now - lastPublish >= 0.5 else { return }
         lastPublish = now
-        onSnapshot?(snapshot())
+        onSnapshot?(snapshot(for: selected, archived: false))
     }
 
-    private func snapshot() -> MusicalSnapshot {
+    private func clarityFactors() -> [StemKind: EvidenceFactor] {
+        var factors: [StemKind: EvidenceFactor] = [:]
+        for stem in separator.stems {
+            if let factor = character[stem]?.quality.evidenceFactor { factors[stem] = factor }
+        }
+        return factors
+    }
+
+    private func snapshot(for stem: StemKind, archived: Bool) -> MusicalSnapshot {
         var s = MusicalSnapshot()
         s.active = configured
+        s.archived = archived
         s.captureRate = captureRate
         s.analysisRate = analysisRate
         s.pitchRate = pitchRate
-        s.separatorName = separator.name
-        s.separatorMethod = separator.method
-        s.separatorQuality = separator.quality
+        s.separator = SeparatorInfo(kind: separator.kind, name: separator.name, method: separator.method, model: separator.model, modelVersion: separator.modelVersion, latencySeconds: separator.latencySeconds)
         s.availableStems = Set([StemKind.fullMix] + separator.stems)
-        s.source = selected
+        s.source = stem
         s.analysedSeconds = Double(analysedFrames) / max(analysisRate, 1)
         s.droppedSamples = as_ring_dropped(inputRing)
-        s.latencySeconds = separator.latencySeconds
         s.trackTitle = trackTitle
+        s.trackArtist = trackArtist
         s.recent = recent
-
-        if let spectral = centroid[selected], spectral.energy > 0 {
-            let c = spectral.weighted / spectral.energy
-            let r = spectral.rolloff / spectral.energy
-            let quality: Assessment = selected == .fullMix
-                ? .derived(min(1, s.analysedSeconds / 10), "Energy-weighted over \(spectral.hops) STFT frames of the captured mix.")
-                : .inferred(separator.quality, "Energy-weighted over \(spectral.hops) STFT frames of the estimated \(selected.name.lowercased()) stem.")
-            s.spectral = [
-                MusicalMetric("Spectral centroid", Fmt.frequency(c), quality),
-                MusicalMetric("Spectral rolloff (85%)", Fmt.frequency(r), quality)
-            ]
-            analyzers[selected]?.spectralCentroid = c
+        for (kind, accumulator) in character {
+            s.stemQuality[kind] = accumulator.quality
         }
-
-        if selected.isPitched, let analyzer = analyzers[selected] {
-            let v = analyzer.summarize()
-            s.pitch = v.pitch
-            s.pitchAssessment = v.pitchAssessment
-            s.currentF0 = v.currentF0
-            s.currentConfidence = v.currentConfidence
-            s.relative = v.relative
-            s.profile = (selected == .vocals || selected == .fullMix) ? v.profile : nil
-            s.vibrato = v.vibrato
-            s.agility = v.agility
-            s.performance = v.performance
-            s.style = v.style
-            s.signature = v.signature
-            s.registers = (selected == .vocals || selected == .fullMix) ? v.registers : []
-            s.harmonics = v.harmonics
-            s.formants = (selected == .vocals || selected == .fullMix) ? v.formants : nil
-            s.events = v.events
-            s.timeline = v.timeline
-            s.recentContour = v.recentContour
-        }
-        if selected != .fullMix {
-            s.harmonicsFullMix = analyzers[.fullMix]?.harmonicProfile
+        let clarity = clarityFactors()
+        for (source, analyzer) in analyzers {
+            analyzer.separation = source == .fullMix ? nil : clarity[source]
         }
 
         let mixEnergy = meters[.fullMix]?.energy ?? 0
         s.stemDynamics = ([StemKind.fullMix] + separator.stems).compactMap { meters[$0]?.readout(mixEnergy: mixEnergy) }
+        let dynamics = s.stemDynamics.first { $0.stem == stem }
+
+        if stem.isPitched, let analyzer = analyzers[stem] {
+            let v = analyzer.summarize()
+            s.pitch = v.pitch
+            s.pitchEvidence = v.pitchEvidence
+            s.currentF0 = v.currentF0
+            s.currentConfidence = v.currentConfidence
+            s.relative = v.relative
+            s.timeline = v.timeline
+            s.recentContour = v.recentContour
+            if stem.workspace == .vocal {
+                s.profile = v.profile
+                s.vibratoLive = v.vibratoLive
+                s.vibrato = v.vibrato
+                s.performance = v.performance
+                s.registers = v.registers
+                s.formants = v.formants
+                s.events = v.events
+            }
+            s.harmonics = v.harmonics
+        }
+
+        if let accumulator = character[stem] {
+            s.character = accumulator.character(
+                stem: stem,
+                dynamics: dynamics,
+                pitch: s.pitch,
+                notes: stem == .bass ? analyzers[.bass].map(bassNotes) : nil,
+                clarity: clarity[stem],
+                seconds: s.analysedSeconds
+            )
+        }
+        if !archived { s.stemSpectrogram = spectrogram?.image() }
+
         if let occupancy {
             s.occupancyBands = occupancy.centers
             s.occupancy = occupancy.rows(order: [StemKind.fullMix] + separator.stems)
-            s.masking = occupancy.masking(stems: separator.stems, quality: separator.quality, seconds: s.analysedSeconds)
+            s.masking = occupancy.masking(stems: separator.stems, clarity: clarity, seconds: s.analysedSeconds)
+            s.character.spectrum = s.occupancy.first { $0.stem == stem }?.levels ?? []
         }
-        let dnaResult = dna.entries(quality: separator.quality)
-        s.dna = dnaResult.entries
-        s.characteristics = dnaResult.characteristics
+        s.dna = dna.entries(vocalClarity: clarity[.vocals])
         return s
+    }
+
+    private func bassNotes(_ analyzer: VocalAnalyzer) -> (histogram: [Double], notes: Int, voicedSeconds: Double) {
+        let notes = NoteSegmenter.segment(analyzer.samples, fps: analyzer.fps).notes.filter { $0.meanConfidence >= VocalAnalyzer.validNoteConfidence }
+        var histogram = [Double](repeating: 0, count: 12)
+        for note in notes {
+            let pc = ((Int(note.medianMidi.rounded()) % 12) + 12) % 12
+            histogram[pc] += note.duration
+        }
+        let total = histogram.reduce(0, +)
+        if total > 0 { histogram = histogram.map { $0 / total } }
+        return (histogram, notes.count, analyzer.voicedSeconds)
     }
 }

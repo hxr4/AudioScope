@@ -3,35 +3,27 @@
 import Foundation
 
 enum PitchProfileClassifier {
-    static let lowerBoundaryHz = 196.0
-    static let upperBoundaryHz = 294.0
-    static let disclaimer = "Pitch profile is an acoustic estimate and does not determine biological sex or gender."
+    static let lowerBoundHz = 196.0
+    static let upperBoundHz = 294.0
+    static let disclaimer = "Acoustic pitch profile describes this recording and does not determine biological sex or gender."
 
-    static func classify(stats: PitchStats, reliability: Double) -> ProfileEstimate? {
-        guard stats.voicedSeconds >= 10 else { return nil }
-        let median = MusicMath.midi(stats.medianHz)
-        let lower = MusicMath.midi(lowerBoundaryHz)
-        let upper = MusicMath.midi(upperBoundaryHz)
-        let label: String
-        let distance: Double
-        if median < lower {
-            label = "Lower-pitched vocal profile"
-            distance = lower - median
-        } else if median > upper {
-            label = "Higher-pitched vocal profile"
-            distance = median - upper
-        } else {
-            label = "Mid-range vocal profile"
-            distance = min(median - lower, upper - median)
-        }
-        let separation = MusicMath.logistic(distance, scale: 1.5)
-        let spread = MusicMath.midi(stats.p90Hz) - MusicMath.midi(stats.p10Hz)
-        let spreadFactor = spread > 24 ? 0.85 : 1.0
-        let score = separation * reliability * spreadFactor
-        let basis = String(
-            format: "Median F0 %.0f Hz (%@) against profile boundaries %.0f Hz and %.0f Hz, %.1f semitones from the nearest boundary; P10–P90 spread %.1f semitones; %.0f s of voiced frames; reliability %.2f from voiced time, YIN confidence and source separation. Ranges overlap and singing can cross them. %@",
-            stats.medianHz, MusicMath.noteName(stats.medianHz), lowerBoundaryHz, upperBoundaryHz, distance, spread, stats.voicedSeconds, reliability, disclaimer
-        )
-        return ProfileEstimate(label: label, assessment: .inferred(score, basis))
+    static func label(medianHz: Double) -> String {
+        if medianHz < lowerBoundHz { return "Lower-frequency vocal profile" }
+        if medianHz < upperBoundHz { return "Mid-frequency vocal profile" }
+        return "Higher-frequency vocal profile"
+    }
+
+    static func classify(voicedHz sorted: [Double], evidence: Evidence) -> ProfileEstimate? {
+        guard !sorted.isEmpty else { return nil }
+        let n = Double(sorted.count)
+        let lower = Double(sorted.prefix { $0 < lowerBoundHz }.count) / n
+        let higher = Double(sorted.reversed().prefix { $0 >= upperBoundHz }.count) / n
+        let median = MusicMath.percentile(sorted, 0.5)
+        let marginSemitones = min(abs(MusicMath.midi(median) - MusicMath.midi(lowerBoundHz)), abs(MusicMath.midi(median) - MusicMath.midi(upperBoundHz)))
+        let dominant = max(lower, higher, 1 - lower - higher)
+        let e = evidence
+            .with(EvidenceFactor("Boundary margin", marginSemitones / 2, String(format: "Median %.0f Hz lies %.1f semitones from the nearest band edge; 2 semitones maps to 1", median, marginSemitones)))
+            .with(EvidenceFactor("Band dominance", (dominant - 0.34) / 0.46, String(format: "%.0f%% of voiced time in the labelled band", dominant * 100)))
+        return ProfileEstimate(label: label(medianHz: median), lowerShare: lower, midShare: 1 - lower - higher, higherShare: higher, evidence: e)
     }
 }

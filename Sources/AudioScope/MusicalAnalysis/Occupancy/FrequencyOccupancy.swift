@@ -68,7 +68,7 @@ final class FrequencyOccupancy {
         }
     }
 
-    func masking(stems: [StemKind], quality: Double, seconds: Double) -> [MaskingPair] {
+    func masking(stems: [StemKind], clarity: [StemKind: EvidenceFactor], seconds: Double) -> [MaskingPair] {
         let globalPeak = stems.compactMap { energy[$0]?.max() }.max() ?? 0
         guard globalPeak > 0 else { return [] }
         let floor = globalPeak * pow(10, -40.0 / 10)
@@ -121,7 +121,17 @@ final class FrequencyOccupancy {
                     highHz: high,
                     overlap: overlap,
                     level: level,
-                    assessment: .inferred(quality * min(1, seconds / 20), "Share of the pair's long-term energy in 1/3-octave bands where both are within 40 dB of the loudest band and within 6 dB of each other. Potential masking between estimated stems; it says nothing about whether the mix sounds right.")
+                    evidence: Evidence(
+                        .inferred,
+                        algorithm: "Share of the pair's long-term energy in 1/3-octave bands where both stems are within 40 dB of the loudest band and within 6 dB of each other",
+                        input: "Estimated \(stems[i].name.lowercased()) and \(stems[j].name.lowercased()) stems",
+                        window: String(format: "Whole track so far · %.0f s", seconds),
+                        samples: hops,
+                        minimumSamples: 20,
+                        thresholds: ["both bands ≥ −40 dB re loudest", "|difference| ≤ 6 dB", "overlap ≥ 15 %"],
+                        factors: [.duration(seconds, target: 30)] + [clarity[stems[i]], clarity[stems[j]]].compactMap { $0 },
+                        limitations: ["Potential masking between estimated stems; it says nothing about whether the mix sounds right."]
+                    )
                 ))
             }
         }

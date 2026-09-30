@@ -109,7 +109,7 @@ final class AppModel {
         capture.setMusicRing(musical.engine.inputRing)
         capture.onFormat = { [weak self] format in
             guard let self else { return }
-            self.musical.captureStarted(rate: format.sampleRate, title: self.focusedItem.map { "\($0.displayTitle)\($0.artist.map { " — \($0)" } ?? "")" })
+            self.musical.captureStarted(rate: format.sampleRate, title: self.focusedItem?.displayTitle, artist: self.focusedItem?.artist)
         }
         capture.onStopped = { [weak self] in self?.musical.captureStopped() }
 
@@ -172,7 +172,7 @@ final class AppModel {
         let item = nowPlaying.items.first { $0.state == .playing }
         let key = item.map { "\($0.id)|\($0.trackKey)" }
         guard let key else { return }
-        musical.trackChanged(key: key, title: item.map { "\($0.displayTitle)\($0.artist.map { " — \($0)" } ?? "")" })
+        musical.trackChanged(key: key, title: item?.displayTitle, artist: item?.artist)
     }
 
     var isolatedTargetIdle: Bool {

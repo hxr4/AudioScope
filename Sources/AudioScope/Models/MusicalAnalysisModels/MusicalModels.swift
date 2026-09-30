@@ -1,5 +1,6 @@
 // Copyright © 2026 Harinarayanan R. All rights reserved.
 
+import CoreGraphics
 import Foundation
 
 enum StemKind: String, CaseIterable, Identifiable, Codable, Hashable {
@@ -39,6 +40,17 @@ enum StemKind: String, CaseIterable, Identifiable, Codable, Hashable {
 
     var isPitched: Bool { self != .drums }
 
+    var isEstimated: Bool { self != .fullMix }
+
+    var workspace: StemWorkspace {
+        switch self {
+        case .fullMix, .vocals: return .vocal
+        case .bass: return .bass
+        case .drums: return .percussive
+        case .guitar, .piano, .other: return .tonal
+        }
+    }
+
     var pitchRange: ClosedRange<Double> {
         switch self {
         case .bass: return 30...400
@@ -49,40 +61,41 @@ enum StemKind: String, CaseIterable, Identifiable, Codable, Hashable {
     static let separated: [StemKind] = [.vocals, .bass, .drums, .guitar, .piano, .other]
 }
 
-struct Assessment: Hashable {
-    var confidence: Confidence
-    var score: Double?
-    var basis: String
+enum StemWorkspace: Hashable {
+    case vocal
+    case bass
+    case percussive
+    case tonal
+}
 
-    static func derived(_ score: Double?, _ basis: String) -> Assessment {
-        Assessment(confidence: .derived, score: score.map { max(0, min(1, $0)) }, basis: basis)
+enum SeparatorKind: String, Hashable {
+    case dsp = "DSP separation"
+    case model = "Model separation"
+}
+
+struct SeparatorInfo: Hashable {
+    var kind: SeparatorKind = .dsp
+    var name = ""
+    var method = ""
+    var model: String?
+    var modelVersion: String?
+    var latencySeconds = 0.0
+
+    var stemLabel: String {
+        switch kind {
+        case .dsp: return "ESTIMATED STEM · DSP separation · Confidence limited"
+        case .model: return "ESTIMATED STEM · \(model ?? "Model") \(modelVersion ?? "")"
+        }
     }
+}
 
-    static func inferred(_ score: Double?, _ basis: String) -> Assessment {
-        Assessment(confidence: .inferred, score: score.map { max(0, min(1, $0)) }, basis: basis)
-    }
+struct StemQuality: Hashable {
+    var maskClarity: Double?
+    var energyShare: Double
+    var hops: Int
 
-    static func direct(_ basis: String) -> Assessment {
-        Assessment(confidence: .direct, score: nil, basis: basis)
-    }
-
-    static func unknown(_ basis: String) -> Assessment {
-        Assessment(confidence: .unknown, score: nil, basis: basis)
-    }
-
-    var percent: String? {
-        score.map { "\(Int(($0 * 100).rounded()))%" }
-    }
-
-    var tag: String {
-        if let percent { return "\(confidence.short) \(percent)" }
-        return confidence.short
-    }
-
-    var explanation: String {
-        var text = confidence.label
-        if let percent { text += " · \(percent)" }
-        return "\(text)\n\(basis)\n\n\(confidence.meaning)"
+    var evidenceFactor: EvidenceFactor? {
+        maskClarity.map { EvidenceFactor("Stem mask clarity", $0, String(format: "Energy-weighted soft-mask value %.2f over %d STFT hops; 1 means every bin was assigned exclusively to this stem", $0, hops)) }
     }
 }
 
@@ -90,53 +103,94 @@ struct MusicalMetric: Identifiable, Hashable {
     let id: String
     let label: String
     let value: String
-    let assessment: Assessment
+    let evidence: Evidence
     var emphasis: Emphasis = .normal
 
-    init(_ label: String, _ value: String?, _ assessment: Assessment, emphasis: Emphasis = .normal) {
+    init(_ label: String, _ value: String?, _ evidence: Evidence, emphasis: Emphasis = .normal) {
         self.id = label
         self.label = label
         if let value, !value.isEmpty {
             self.value = value
-            self.assessment = assessment
+            self.evidence = evidence
             self.emphasis = emphasis
         } else {
             self.value = "—"
-            var a = assessment
-            a.confidence = .unknown
-            a.score = nil
-            self.assessment = a
+            self.evidence = evidence.invalidated("Not enough qualifying material to compute this value yet.")
             self.emphasis = .muted
         }
     }
 }
 
+enum ExtremeState: String, Hashable {
+    case detected = "DETECTED"
+    case sustained = "SUSTAINED"
+    case confirmed = "CONFIRMED"
+
+    var rule: String {
+        switch self {
+        case .detected: return "0.5th / 99.5th percentile of voiced frames"
+        case .sustained: return "Lowest / highest note held ≥ 0.3 s with mean pitch confidence ≥ 0.85"
+        case .confirmed: return "Sustained note repeated within ±1 semitone in ≥ 2 notes, or one note held ≥ 1 s with confidence ≥ 0.9"
+        }
+    }
+}
+
+struct RangeExtreme: Hashable {
+    var hz: Double
+    var time: Double
+    var duration: Double
+    var support: Int
+}
+
+struct RangeBound: Hashable, Identifiable {
+    var id: ExtremeState { state }
+    var state: ExtremeState
+    var low: RangeExtreme?
+    var high: RangeExtreme?
+
+    var spanSemitones: Double? {
+        guard let low, let high else { return nil }
+        return MusicMath.midi(high.hz) - MusicMath.midi(low.hz)
+    }
+}
+
 struct PitchStats: Hashable {
+    var analysedFrames: Int
     var voicedFrames: Int
     var voicedSeconds: Double
-    var minHz: Double
-    var maxHz: Double
+    var voicedCoverage: Double
     var medianHz: Double
-    var meanHz: Double
     var p10Hz: Double
     var p90Hz: Double
     var stdSemitones: Double
-    var spanSemitones: Double
     var meanConfidence: Double
+    var ranges: [RangeBound]
+
+    func range(_ state: ExtremeState) -> RangeBound? {
+        ranges.first { $0.state == state }
+    }
+
+    var bestRange: RangeBound? {
+        range(.confirmed).flatMap { $0.spanSemitones == nil ? nil : $0 }
+            ?? range(.sustained).flatMap { $0.spanSemitones == nil ? nil : $0 }
+            ?? range(.detected)
+    }
 }
 
 struct RelativePitch: Hashable {
     var currentHz: Double
     var semitonesFromMedian: Double
-    var zScore: Double
     var percentile: Double
     var classification: String
-    var assessment: Assessment
+    var evidence: Evidence
 }
 
 struct ProfileEstimate: Hashable {
     var label: String
-    var assessment: Assessment
+    var lowerShare: Double
+    var midShare: Double
+    var higherShare: Double
+    var evidence: Evidence
 }
 
 struct PitchPoint: Hashable {
@@ -163,44 +217,72 @@ struct RegisterShare: Identifiable, Hashable {
     var id: RegisterKind { kind }
     let kind: RegisterKind
     let share: Double
-    let assessment: Assessment
+    let evidence: Evidence
 }
 
 struct HarmonicProfile: Hashable {
-    var ratios: [Double]
+    var levelsDB: [Double]
     var frames: Int
+    var richnessDB: Double
+    var decayDBPerHarmonic: Double
+    var oddEvenDB: Double?
+    var density: Int
+    var evidence: Evidence
+
+    static let reference = "Each harmonic is averaged in dB relative to the fundamental (F0 = 0.0 dB) of the same analysis frame. Positive values mean that harmonic was stronger than F0."
 }
 
 struct FormantEstimate: Hashable {
     var f1: Double?
     var f2: Double?
     var f3: Double?
-    var assessment: Assessment
+    var evidence: Evidence
+}
+
+enum VibratoLiveState: String, Hashable {
+    case noVoiced = "NO VOICED MATERIAL"
+    case unstable = "PITCH TRACKING UNSTABLE"
+    case tooShort = "NO NOTE ≥ 0.5 s"
+    case notDetected = "NOT DETECTED"
+    case detected = "DETECTED"
+}
+
+struct VibratoLive: Hashable {
+    static let windowSeconds = 4.0
+    var state: VibratoLiveState
+    var detail: String
+    var rate: Double?
+    var depthCents: Double?
+    var regularity: Double?
+    var voicedSeconds: Double
+    var evidence: Evidence
 }
 
 enum VocalEventKind: String, CaseIterable, Hashable {
-    case extremeHigh = "Extreme high note"
-    case extremeLow = "Extreme low note"
-    case excursion = "Extreme pitch excursion"
-    case leap = "Large interval leap"
-    case rapidTransition = "Rapid pitch transition"
-    case sustainedHigh = "Sustained high note"
-    case sustainedLow = "Sustained low note"
-    case longNote = "Long sustained note"
-    case dynamicRise = "Large dynamic increase"
-    case dynamicFall = "Large dynamic decrease"
-    case fastVibrato = "High vibrato rate"
-    case deepVibrato = "Unusually deep vibrato"
-    case ornamentation = "Rapid ornamentation"
-    case registerTransition = "Register transition"
+    case rapidTransition = "RAPID PITCH TRANSITION"
+    case largeInterval = "LARGE PITCH INTERVAL"
+    case sustainedHigh = "SUSTAINED HIGH NOTE"
+    case sustainedLow = "SUSTAINED LOW NOTE"
+    case excursion = "EXTREME PITCH EXCURSION"
+    case highVibrato = "HIGH VIBRATO"
+    case dynamicRise = "LARGE DYNAMIC INCREASE"
+    case dynamicFall = "LARGE DYNAMIC DECREASE"
+    case registerTransition = "REGISTER TRANSITION"
 }
 
 struct VocalEvent: Identifiable, Hashable {
     let id = UUID()
     let time: Double
+    let duration: Double
     let kind: VocalEventKind
+    let pitchBefore: Double?
+    let pitchAfter: Double?
+    let interval: Double?
+    let rate: String?
+    let peakLevel: Double?
+    let threshold: String
     let detail: String
-    let assessment: Assessment
+    let evidence: Evidence
 }
 
 struct StemDynamicsReadout: Identifiable, Hashable {
@@ -231,68 +313,78 @@ struct MaskingPair: Identifiable, Hashable {
     let highHz: Double
     let overlap: Double
     let level: String
-    let assessment: Assessment
+    let evidence: Evidence
 }
 
 struct DNAEntry: Identifiable, Hashable {
     var id: String { name }
     let name: String
-    let value: Double
-    let detail: String
-    let assessment: Assessment
+    let value: String
+    let evidence: Evidence
+}
+
+struct StemCharacter: Hashable {
+    var metrics: [MusicalMetric] = []
+    var onsetTimes: [Double] = []
+    var envelope: [Float] = []
+    var envelopeStep = 0.1
+    var noteHistogram: [Double] = []
+    var spectrum: [Float] = []
 }
 
 struct TrackAnalysisSummary: Identifiable, Hashable {
     let id = UUID()
     let title: String
+    let artist: String?
     let analysedSeconds: Double
+    let observedRange: String?
     let medianF0: Double?
-    let spanSemitones: Double?
-    let profile: String?
+    let vocalCoverage: Double?
     let events: Int
     let finishedAt: Date
+
+    static func == (a: TrackAnalysisSummary, b: TrackAnalysisSummary) -> Bool { a.id == b.id }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
 struct MusicalSnapshot {
     var active = false
+    var archived = false
     var captureRate: Double = 0
     var analysisRate: Double = 0
     var pitchRate: Double = 0
-    var separatorName = ""
-    var separatorMethod = ""
-    var separatorQuality: Double = 0
+    var separator = SeparatorInfo()
+    var stemQuality: [StemKind: StemQuality] = [:]
     var availableStems: Set<StemKind> = []
     var source: StemKind = .vocals
     var analysedSeconds: Double = 0
     var droppedSamples: UInt64 = 0
-    var latencySeconds: Double = 0
     var trackTitle: String?
+    var trackArtist: String?
 
     var pitch: PitchStats?
-    var pitchAssessment = Assessment.unknown("No voiced frames yet")
+    var pitchEvidence = Evidence.unknown("No voiced frames yet")
     var currentF0: Double?
     var currentConfidence: Double?
     var relative: RelativePitch?
     var profile: ProfileEstimate?
+    var vibratoLive: VibratoLive?
     var vibrato: [MusicalMetric] = []
-    var agility: [MusicalMetric] = []
     var performance: [MusicalMetric] = []
-    var style: [MusicalMetric] = []
-    var signature: [MusicalMetric] = []
     var spectral: [MusicalMetric] = []
     var registers: [RegisterShare] = []
     var harmonics: HarmonicProfile?
-    var harmonicsFullMix: HarmonicProfile?
     var formants: FormantEstimate?
     var events: [VocalEvent] = []
     var timeline: [PitchPoint] = []
     var recentContour: [PitchPoint] = []
+    var character = StemCharacter()
+    var stemSpectrogram: CGImage?
     var stemDynamics: [StemDynamicsReadout] = []
     var occupancyBands: [Double] = []
     var occupancy: [OccupancyRow] = []
     var masking: [MaskingPair] = []
     var dna: [DNAEntry] = []
-    var characteristics: [String] = []
     var recent: [TrackAnalysisSummary] = []
 
     static let empty = MusicalSnapshot()

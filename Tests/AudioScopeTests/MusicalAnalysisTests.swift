@@ -76,33 +76,41 @@ final class MusicalAnalysisTests: XCTestCase {
     }
 
     func testPitchProfileUsesNeutralLabels() {
-        func stats(_ median: Double) -> PitchStats {
-            PitchStats(voicedFrames: 3000, voicedSeconds: 32, minHz: median * 0.7, maxHz: median * 1.5, medianHz: median, meanHz: median, p10Hz: median * 0.8, p90Hz: median * 1.3, stdSemitones: 3, spanSemitones: 13, meanConfidence: 0.9)
+        func hz(_ median: Double) -> [Double] {
+            (0..<2000).map { median * pow(2, (Double($0 % 200) - 100) / 600) }.sorted()
         }
-        let low = PitchProfileClassifier.classify(stats: stats(140), reliability: 0.8)
-        let mid = PitchProfileClassifier.classify(stats: stats(240), reliability: 0.8)
-        let high = PitchProfileClassifier.classify(stats: stats(420), reliability: 0.8)
-        XCTAssertEqual(low?.label, "Lower-pitched vocal profile")
-        XCTAssertEqual(mid?.label, "Mid-range vocal profile")
-        XCTAssertEqual(high?.label, "Higher-pitched vocal profile")
+        let base = Evidence(.inferred, algorithm: "a", input: "i", window: "w", samples: 3000, minimumSamples: 900, factors: [EvidenceFactor("x", 0.9, "")])
+        let low = PitchProfileClassifier.classify(voicedHz: hz(140), evidence: base)
+        let mid = PitchProfileClassifier.classify(voicedHz: hz(240), evidence: base)
+        let high = PitchProfileClassifier.classify(voicedHz: hz(420), evidence: base)
+        XCTAssertEqual(low?.label, "Lower-frequency vocal profile")
+        XCTAssertEqual(mid?.label, "Mid-frequency vocal profile")
+        XCTAssertEqual(high?.label, "Higher-frequency vocal profile")
         for profile in [low, mid, high].compactMap({ $0 }) {
-            XCTAssertEqual(profile.assessment.confidence, .inferred)
+            XCTAssertEqual(profile.evidence.provenance, .inferred)
             XCTAssertFalse(profile.label.lowercased().contains("male"))
-            XCTAssertTrue(profile.assessment.basis.contains("does not determine biological sex or gender"))
+            XCTAssertEqual(profile.lowerShare + profile.midShare + profile.higherShare, 1, accuracy: 1e-9)
         }
-        XCTAssertGreaterThan(high?.assessment.score ?? 0, mid?.assessment.score ?? 1)
-        XCTAssertNil(PitchProfileClassifier.classify(stats: PitchStats(voicedFrames: 100, voicedSeconds: 2, minHz: 100, maxHz: 200, medianHz: 150, meanHz: 150, p10Hz: 120, p90Hz: 180, stdSemitones: 2, spanSemitones: 12, meanConfidence: 0.9), reliability: 1))
+        XCTAssertEqual(low?.lowerShare ?? 0, 1, accuracy: 1e-9)
+        XCTAssertTrue(PitchProfileClassifier.disclaimer.contains("does not determine biological sex or gender"))
+        let nearBoundary = PitchProfileClassifier.classify(voicedHz: hz(205), evidence: base)
+        XCTAssertEqual(nearBoundary?.label, "Mid-frequency vocal profile")
+        XCTAssertGreaterThan(high?.evidence.score ?? 0, nearBoundary?.evidence.score ?? 1)
+        XCTAssertNil(PitchProfileClassifier.classify(voicedHz: [], evidence: base))
     }
 
-    func testHarmonicRatios() {
+    func testHarmonicLevelsAreRelativeToFundamental() {
         let rate = 12_000.0
         let analyzer = HarmonicAnalyzer(sampleRate: rate)
         let frame = tone(200, rate: rate, count: 1024, harmonics: [1, 0.5, 0.25])
         let result = analyzer.analyze(frame, f0: 200)
         XCTAssertNotNil(result)
-        XCTAssertEqual(result?.ratios[1] ?? 0, 0.5, accuracy: 0.05)
-        XCTAssertEqual(result?.ratios[2] ?? 0, 0.25, accuracy: 0.05)
+        XCTAssertEqual(result?.levelsDB[0] ?? 1, 0, accuracy: 1e-9)
+        XCTAssertEqual(result?.levelsDB[1] ?? 0, -6.02, accuracy: 0.8)
+        XCTAssertEqual(result?.levelsDB[2] ?? 0, -12.04, accuracy: 0.8)
         XCTAssertEqual(result?.h1h2 ?? 0, 6.02, accuracy: 0.8)
+        let loud = tone(200, rate: rate, count: 1024, harmonics: [1, 2])
+        XCTAssertEqual(analyzer.analyze(loud, f0: 200)?.levelsDB[1] ?? 0, 6.02, accuracy: 0.8)
     }
 
     func testFormantsOfSyntheticVowel() {
@@ -187,12 +195,12 @@ final class MusicalAnalysisTests: XCTestCase {
         occupancy.accumulate(stem: .bass, power: low)
         occupancy.accumulate(stem: .other, power: low)
         occupancy.accumulate(stem: .vocals, power: high)
-        let pairs = occupancy.masking(stems: [.bass, .other, .vocals], quality: 0.45, seconds: 30)
+        let pairs = occupancy.masking(stems: [.bass, .other, .vocals], clarity: [:], seconds: 30)
         XCTAssertEqual(pairs.count, 1)
         XCTAssertEqual(pairs.first?.a, .bass)
         XCTAssertEqual(pairs.first?.b, .other)
         XCTAssertEqual(pairs.first?.level, "HIGH")
-        XCTAssertEqual(pairs.first?.assessment.confidence, .inferred)
+        XCTAssertEqual(pairs.first?.evidence.provenance, .inferred)
     }
 
     func testPercentileRank() {
