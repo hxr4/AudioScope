@@ -101,7 +101,7 @@ struct PerformanceTimeline: View {
 
                 let dynamicsRect = CGRect(x: left, y: y0, width: width, height: dynamicsHeight)
                 context.fill(Path(dynamicsRect), with: .color(Theme.background))
-                context.draw(axisLabel("LEVEL"), at: CGPoint(x: 2, y: dynamicsRect.minY + 2), anchor: .topLeading)
+                context.draw(axisLabel("LEVEL"), at: CGPoint(x: 2, y: dynamicsRect.midY), anchor: .leading)
                 let top = points.map(\.level).max() ?? 0
                 var area = Path()
                 area.move(to: CGPoint(x: left, y: dynamicsRect.maxY))
@@ -112,8 +112,8 @@ struct PerformanceTimeline: View {
                 area.addLine(to: CGPoint(x: left + width, y: dynamicsRect.maxY))
                 area.closeSubpath()
                 context.fill(area, with: .color(Theme.faint.opacity(0.8)))
-                context.draw(axisLabel(String(format: "%.0f", top)), at: CGPoint(x: left - 5, y: dynamicsRect.minY + 4), anchor: .trailing)
-                context.draw(axisLabel(String(format: "%.0f", top - 48)), at: CGPoint(x: left - 5, y: dynamicsRect.maxY - 4), anchor: .trailing)
+                context.draw(axisLabel(String(format: "%.0f dBFS", top)), at: CGPoint(x: left + 3, y: dynamicsRect.minY + 1), anchor: .topLeading)
+                context.draw(axisLabel(String(format: "%.0f", top - 48)), at: CGPoint(x: left + 3, y: dynamicsRect.maxY - 1), anchor: .bottomLeading)
                 y0 = dynamicsRect.maxY + 6
 
                 if lanes.contains(.register) {
@@ -201,7 +201,8 @@ struct PitchTrajectory: View {
             let span = max(last - first, 0.5)
             let cents = voiced.map { 1200 * log2(Double($0.f0) / 440) }
             let center = cents.sorted()[cents.count / 2]
-            let halfRange = max(150, (cents.map { abs($0 - center) }.max() ?? 150) * 1.1)
+            let deviations = cents.map { abs($0 - center) }.sorted()
+            let halfRange = min(600, max(150, MusicMath.percentile(deviations, 0.9) * 1.2))
             func y(_ c: Double) -> CGFloat { size.height / 2 - CGFloat((c - center) / halfRange) * (size.height / 2 - 6) }
             for offset in [-100.0, 0, 100] {
                 var line = Path()

@@ -44,7 +44,7 @@ final class MusicalAnalysisController {
     }
 
     func inspect(_ title: String, _ value: String, _ evidence: Evidence) {
-        inspected = InspectedEvidence(title: title, value: value, evidence: evidence)
+        inspected = InspectedEvidence(title: title, value: value, evidence: evidence, analysedSeconds: displayed.analysedSeconds)
     }
 
     func select(_ stem: StemKind) {
@@ -86,4 +86,5 @@ struct InspectedEvidence: Equatable {
     let title: String
     let value: String
     let evidence: Evidence
+    let analysedSeconds: Double
 }

@@ -143,6 +143,8 @@ struct EvidenceInspector: View {
                 }
             }
             if let inspected {
+                Text("Frozen at \(Fmt.trackTime(inspected.analysedSeconds) ?? "0:00") of analysis · select the value again to refresh")
+                    .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.bottom, 6).fixedSize(horizontal: false, vertical: true)
                 ScrollView {
                     EvidenceDetail(title: inspected.title, value: inspected.value, evidence: inspected.evidence)
                 }
@@ -176,6 +178,7 @@ struct MetricRowView: View {
                 .monospacedDigit()
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
             EvidenceBadge(title: metric.label, value: metric.value, evidence: metric.evidence)
         }
         .padding(.vertical, 2)
@@ -208,9 +211,14 @@ struct MetricColumns: View {
 
     var body: some View {
         let half = (metrics.count + 1) / 2
-        HStack(alignment: .top, spacing: 18) {
-            MetricListView(metrics: Array(metrics.prefix(half)), labelWidth: labelWidth)
-            MetricListView(metrics: Array(metrics.dropFirst(half)), labelWidth: labelWidth)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 18) {
+                MetricListView(metrics: Array(metrics.prefix(half)), labelWidth: labelWidth)
+                    .frame(minWidth: labelWidth + 250)
+                MetricListView(metrics: Array(metrics.dropFirst(half)), labelWidth: labelWidth)
+                    .frame(minWidth: labelWidth + 250)
+            }
+            MetricListView(metrics: metrics, labelWidth: labelWidth)
         }
     }
 }
