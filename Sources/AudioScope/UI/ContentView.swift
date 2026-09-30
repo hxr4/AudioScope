@@ -90,64 +90,116 @@ struct TopBar: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .interpolation(.high)
-                .frame(width: 20, height: 20)
-                .padding(.trailing, -8)
-            Text("AUDIOSCOPE")
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
-                .tracking(2)
-                .foregroundStyle(Theme.lime)
-            Hairline(vertical: true).frame(height: 16)
-            if let device = model.devices.defaultDevice {
+        let device = model.devices.defaultDevice
+        let item = model.focusedItem
+        let nodes = ResamplingPath.nodes(item: model.pipeline.focus, device: device)
+        let hops = ResamplingPath.hops(nodes, conversions: model.pipeline.transformations.filter { ResamplingPath.conversionIDs.contains($0.id) })
+        HStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 18, height: 18)
+                Text("AUDIOSCOPE")
+                    .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                    .tracking(1.8)
+                    .foregroundStyle(Theme.value)
+            }
+            .padding(.trailing, 14)
+            block("Now playing", item.map { [$0.displayTitle, $0.artist].compactMap { $0 }.joined(separator: " — ") } ?? "nothing playing", dim: item == nil)
+                .frame(minWidth: 140, maxWidth: 280, alignment: .leading)
+            divider
+            block("Source", item.map { [$0.appName, $0.codec.value].compactMap { $0 }.joined(separator: " · ") } ?? "—", dim: item == nil)
+                .frame(minWidth: 90, maxWidth: 170, alignment: .leading)
+            divider
+            block("Device", device.map { deviceLine($0) } ?? "no output device", dim: device == nil)
+                .frame(minWidth: 150, maxWidth: 330, alignment: .leading)
+            divider
+            Button {
+                model.screen = .trace
+            } label: {
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(device.name).font(Theme.ui(11, weight: .medium)).foregroundStyle(Theme.value)
-                    Text("\(device.transportName) · \(device.formatSummary)").font(Theme.mono(10)).foregroundStyle(Theme.label)
+                    QuietLabel("Pipeline")
+                    HStack(spacing: 3) {
+                        ForEach(Array(nodes.enumerated()), id: \.element.id) { index, node in
+                            Text(node.rate.map { Fmt.number($0 / 1000) } ?? "?")
+                                .font(Theme.mono(10.5))
+                                .foregroundStyle(node.rate == nil ? Theme.unknown : Theme.value)
+                            if index < hops.count {
+                                Text("→").font(Theme.mono(10)).foregroundStyle(hops[index].color == Theme.value ? Theme.faint : hops[index].color)
+                            }
+                        }
+                        Text("kHz").font(Theme.mono(9.5)).foregroundStyle(Theme.label)
+                    }
                 }
-            } else {
-                Text("No output device").font(Theme.ui(11)).foregroundStyle(Theme.unknown)
             }
-            Hairline(vertical: true).frame(height: 16)
-            if let item = model.focusedItem {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(item.displayTitle).font(Theme.ui(11, weight: .medium)).foregroundStyle(Theme.value).lineLimit(1)
-                    Text([item.appName, item.service.value, item.formatSummary].compactMap { $0 }.joined(separator: " · "))
-                        .font(Theme.mono(10)).foregroundStyle(Theme.label).lineLimit(1)
+            .buttonStyle(.plain)
+            .help(hops.map { "\($0.label): \($0.detail)" }.joined(separator: "\n"))
+            divider
+            VStack(alignment: .leading, spacing: 1) {
+                QuietLabel("Status")
+                HStack(spacing: 5) {
+                    StatusDot(color: statusColor)
+                    Text(statusText).font(Theme.mono(10.5)).foregroundStyle(Theme.value).lineLimit(1)
                 }
-            } else {
-                Text("Nothing playing").font(Theme.ui(11)).foregroundStyle(Theme.unknown)
             }
-            Spacer()
-            let transformCount = model.pipeline.transformations.filter { $0.severity != .info }.count
-            if transformCount > 0 {
-                Button {
-                    model.screen = .trace
-                } label: {
-                    Text("⚠ \(transformCount) TRANSFORMATION\(transformCount == 1 ? "" : "S")")
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .tracking(0.8)
-                        .foregroundStyle(Theme.amber)
+            Spacer(minLength: 10)
+            HStack(spacing: 6) {
+                if model.capture.target != .systemMix {
+                    ToolbarButton(title: "Tap: \(model.capture.target.label) ✕", active: true, tint: model.isolatedTargetIdle ? Theme.amber : Theme.value) {
+                        model.tapSystemMix()
+                    }
+                    .help("Analysis is isolated to \(model.capture.target.label). Click to tap the system mix again.")
                 }
-                .buttonStyle(.plain)
-            }
-            if model.capture.target != .systemMix {
-                ToolbarButton(title: "Tap: \(model.capture.target.label) ✕", active: true, tint: model.isolatedTargetIdle ? Theme.amber : Theme.value) {
-                    model.tapSystemMix()
+                ToolbarButton(title: model.capture.isRunning ? "Stop" : "Capture", active: model.capture.isRunning) {
+                    model.toggleCapture()
                 }
-                .help("Analysis is isolated to \(model.capture.target.label). Click to tap the system mix again.")
-            }
-            ToolbarButton(title: model.capture.starting ? "Starting…" : (model.capture.isRunning ? "Capture on" : "Capture off"), active: model.capture.isRunning) {
-                model.toggleCapture()
-            }
-            ToolbarButton(title: model.sessions.isRecording ? "● Recording" : "Record", active: model.sessions.isRecording, tint: Theme.red) {
-                model.toggleRecording()
+                ToolbarButton(title: model.sessions.isRecording ? "● Rec" : "Record", active: model.sessions.isRecording, tint: Theme.red) {
+                    model.toggleRecording()
+                }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
         .background(Theme.panel)
+    }
+
+    private var divider: some View {
+        Rectangle().fill(Theme.separator).frame(width: 1, height: 22).padding(.horizontal, 12)
+    }
+
+    private func block(_ label: String, _ value: String, dim: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            QuietLabel(label)
+            Text(value).font(Theme.ui(11, weight: .medium)).foregroundStyle(dim ? Theme.unknown : Theme.value).lineLimit(1).truncationMode(.tail)
+        }
+    }
+
+    private func deviceLine(_ device: DeviceSnapshot) -> String {
+        var parts = [device.name]
+        if let rate = device.nominalRate { parts.append("\(Fmt.number(rate / 1000)) kHz") }
+        if let physical = device.primaryStream?.physicalFormat, physical.isLinearPCM { parts.append("\(physical.bitsPerChannel)-bit") }
+        parts.append("\(device.outputChannels) ch")
+        parts.append(device.transportName)
+        return parts.joined(separator: " · ")
+    }
+
+    private var statusColor: Color {
+        if model.capture.starting { return Theme.amber }
+        switch model.capture.state {
+        case .running: return model.capture.probablyMissingPermission ? Theme.amber : Theme.green
+        case .idle: return Theme.unknown
+        case .failed: return Theme.red
+        }
+    }
+
+    private var statusText: String {
+        if model.capture.starting { return "CAPTURE STARTING" }
+        switch model.capture.state {
+        case .running: return model.capture.probablyMissingPermission ? "CAPTURE SILENT" : "CAPTURE ACTIVE"
+        case .idle: return "CAPTURE OFF"
+        case .failed: return "CAPTURE FAILED"
+        }
     }
 }
 
