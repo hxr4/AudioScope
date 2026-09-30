@@ -23,7 +23,10 @@ This builds a release binary with SwiftPM, assembles `build/AudioScope.app`, sig
 ad hoc with the entitlements in `Resources/`, and launches it. Set `SIGN_IDENTITY` to a
 stable certificate name to stop macOS re-asking for permissions after every rebuild.
 
-`swift test` runs the DSP and parser tests (requires Xcode for XCTest).
+`swift test` runs the DSP, musical-analysis, evidence and signal-path tests (requires Xcode for XCTest).
+`AUDIOSCOPE_HARDWARE_TESTS=1 swift test --filter HardwareRateTests` additionally switches the
+default output through 44.1, 48 and 96 kHz where supported, checks each HAL read-back and
+restores the original rate.
 
 On first launch macOS asks for:
 
@@ -36,10 +39,11 @@ On first launch macOS asks for:
 
 | Screen | Contents |
 | --- | --- |
-| Dashboard | Now playing, active Core Audio clients, levels and loudness, device summary, observability matrix, path strip, spectrum, recent events |
+| Dashboard | Signal path with rates per stage, live spectrum, levels and loudness, spectrogram, 1/3 octave, goniometer, device and clock, music summary, now playing, clients, events, observability |
 | Trace | The signature view: SOURCE → DECODER → APPLICATION MIX → CORE AUDIO → OUTPUT DEVICE → TRANSPORT → DAC → ANALOG, with per-field provenance, transformations and the transparency checklist |
-| Device | Audio MIDI-style inspector and verified control of sample rate, physical format and default output |
-| Signal | FFT, spectrogram, waveform, octave bands, goniometer and correlation, with full metering |
+| Device | Audio MIDI-style inspector and verified control of sample rate, physical format and default output, showing requested and applied values with HAL read-back |
+| Signal | Linear FFT, log spectrum, octave, 1/3 octave, spectrogram, goniometer and waveform from one averaged spectrum, with full metering |
+| Music | Performance timeline (F0, vibrato, level, register, events), observed range, pitch distribution, vibrato, measurements, events, harmonics, formants, per-stem workspaces and the evidence inspector |
 | Sources | Every now-playing provider, every Core Audio client, the Forge telemetry bridge |
 | Sessions | Recorded sessions with summaries, a loudness/peak timeline and the event timeline |
 | Event Log | Filterable log of observed events |
@@ -54,11 +58,16 @@ shown as a tag and explained on hover:
 
 | Tag | Meaning |
 | --- | --- |
-| DIRECT | Reported by Core Audio, the driver, or the source application |
+| MEASURED | Read directly from Core Audio, the driver, or the source application |
 | DERIVED | Calculated from captured PCM or from direct values |
 | INFERRED | Deduced by correlating observations; evidence, not proof |
 | UNKNOWN | Could not be observed reliably |
 | NOT OBSERVABLE | Outside anything software on the Mac can see |
+
+Musical-analysis values additionally carry an evidence record: algorithm, input, time
+window, valid frames, thresholds, the factors behind the score and the limitations. A score
+is shown only when it was calculated; otherwise the value reads LOW EVIDENCE, INSUFFICIENT
+DATA or NOT OBSERVABLE. See [docs/EVIDENCE.md](docs/EVIDENCE.md).
 
 A rate conversion is reported only when both rates describe the same stream on the
 same path. Bit-perfect playback is never claimed; the Trace view lists the necessary
@@ -72,7 +81,8 @@ Sources/AudioScope
   App/                    entry point, AppModel wiring
   CoreAudio/              HAL property access, device snapshots, listeners, verified control, process clients
   Capture/                process tap + private aggregate device, capture controller
-  DSP/                    FFT, log grid, octave bands, levels, true peak, BS.1770 loudness, spectrogram, bandwidth
+  DSP/                    FFT, log and linear grids, octave bands, levels, true peak, BS.1770 loudness, spectrogram, bandwidth
+  MusicalAnalysis/        stem separation, YIN pitch, notes and vibrato, harmonics, formants, vocal analysis, stem character, occupancy
   NowPlaying/             Music, Spotify, Safari/Brave probes, telemetry bridge, hub
   Pipeline/               stage/transformation model and the evidence rules that build it
   Sessions/               event log, session recording and history
@@ -109,6 +119,7 @@ Deliberately left out:
 - Automatic device-rate switching to match the source: format changes stay deliberate
 - Hog-mode control and volume control: observation tool, not a player
 - AI features and decorative animation
+- Singer ratings, quality scores, genre, training or sex/gender labels: acoustic measurements describe a recording, not a person
 
 ## Telemetry bridge
 
