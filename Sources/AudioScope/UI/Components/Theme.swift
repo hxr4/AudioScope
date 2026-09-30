@@ -15,11 +15,11 @@ extension Color {
 }
 
 enum Theme {
-    static let background = Color(hex: 0x0A0B0B)
-    static let panel = Color(hex: 0x0F1110)
-    static let raised = Color(hex: 0x151816)
+    static let background = Color(hex: 0x08090A)
+    static let panel = Color(hex: 0x111312)
+    static let raised = Color(hex: 0x181B1A)
     static let selection = Color(hex: 0x1B2019)
-    static let separator = Color(hex: 0x222624)
+    static let separator = Color(hex: 0x252927)
     static let grid = Color(hex: 0x1A1D1B)
     static let label = Color(hex: 0x7B827D)
     static let faint = Color(hex: 0x4B514D)
@@ -38,7 +38,8 @@ enum Theme {
         .system(size: size, weight: weight)
     }
 
-    static let header = Font.system(size: 10, weight: .semibold)
+    static let header = Font.system(size: 9.5, weight: .semibold)
+    static let radius: CGFloat = 1.5
 
     static func color(_ confidence: Confidence) -> Color {
         switch confidence {

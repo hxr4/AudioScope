@@ -15,17 +15,17 @@ struct SectionHeader: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Text(title.uppercased())
                 .font(Theme.header)
-                .tracking(1.3)
-                .foregroundStyle(Theme.lime)
+                .tracking(1.1)
+                .foregroundStyle(Theme.label)
             Spacer(minLength: 4)
             if let detail {
                 Text(detail)
-                    .font(Theme.mono(10))
+                    .font(Theme.mono(9.5))
                     .foregroundStyle(Theme.faint)
                     .lineLimit(1)
             }
         }
-        .padding(.bottom, 6)
+        .padding(.bottom, 7)
     }
 }
 
@@ -55,10 +55,76 @@ struct Panel<Content: View>: View {
             SectionHeader(title, detail: detail)
             content
         }
-        .padding(12)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(Theme.panel)
-        .overlay(Rectangle().stroke(Theme.separator, lineWidth: 0.5))
+    }
+}
+
+struct Cell<Content: View>: View {
+    let title: String
+    var detail: String?
+    let content: Content
+
+    init(_ title: String, detail: String? = nil, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.detail = detail
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionHeader(title, detail: detail)
+            content
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.panel)
+    }
+}
+
+struct SeamRow<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 1) {
+            content
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct SeamStack<Content: View>: View {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        VStack(spacing: 1) {
+            content
+        }
+        .background(Theme.separator)
+    }
+}
+
+struct QuietLabel: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(.system(size: 8.5, weight: .semibold))
+            .tracking(0.9)
+            .foregroundStyle(Theme.faint)
     }
 }
 
@@ -72,7 +138,7 @@ struct ConfidenceTag: View {
             .foregroundStyle(Theme.color(confidence))
             .padding(.horizontal, 3)
             .padding(.vertical, 1)
-            .overlay(RoundedRectangle(cornerRadius: 2).stroke(Theme.color(confidence).opacity(0.45), lineWidth: 0.5))
+            .overlay(RoundedRectangle(cornerRadius: Theme.radius).stroke(Theme.color(confidence).opacity(0.45), lineWidth: 0.5))
             .help(confidence.meaning)
     }
 }

@@ -167,33 +167,35 @@ struct MusicalSummaryPanel: View {
 
     var body: some View {
         let s = model.musical.snapshot
-        Panel("Musical Analysis", detail: s.active ? "\(s.source.name.lowercased()) · \(s.separatorName)" : "capture off") {
-            StemSelector(compact: true).padding(.bottom, 8)
+        Cell("Music", detail: s.active ? s.source.name.lowercased() : "capture off") {
             if s.active {
                 HStack(alignment: .top, spacing: 16) {
-                    BigReadout(label: "Current F0", primary: s.currentF0.map { "\(Int($0.rounded())) Hz" } ?? "—", secondary: s.currentF0.map { MusicMath.noteName($0) })
-                    BigReadout(label: "Observed range", primary: s.pitch.map { "\(MusicMath.noteName($0.minHz))–\(MusicMath.noteName($0.maxHz))" } ?? "—", secondary: s.pitch.map { String(format: "%.0f semitones", $0.spanSemitones) })
-                    BigReadout(label: "Median F0", primary: s.pitch.map { MusicMath.noteName($0.medianHz) } ?? "—", secondary: s.pitch.map { "\(Int($0.medianHz.rounded())) Hz" })
+                    BigReadout(label: "Current F0", primary: s.currentF0.map { "\(Int($0.rounded())) Hz" } ?? "—", secondary: s.currentF0.map { MusicMath.noteName($0) } ?? "unvoiced")
+                    BigReadout(label: "P50", primary: s.pitch.map { MusicMath.noteName($0.medianHz) } ?? "—", secondary: s.pitch.map { "\(Int($0.medianHz.rounded())) Hz" })
+                    if let bound = s.pitch?.bestRange, let low = bound.low, let high = bound.high {
+                        BigReadout(label: "Observed \(bound.state.rawValue.lowercased())", primary: "\(MusicMath.noteName(low.hz))–\(MusicMath.noteName(high.hz))", secondary: bound.spanSemitones.map { String(format: "%.0f st", $0) })
+                    } else {
+                        BigReadout(label: "Observed range", primary: "—", secondary: "insufficient data")
+                    }
                     Spacer()
                 }
                 .padding(.bottom, 6)
                 if let profile = s.profile {
-                    MetricRowView(metric: MusicalMetric("Profile", profile.label, profile.assessment), labelWidth: 70)
+                    MetricRowView(metric: MusicalMetric("Profile", profile.label, profile.evidence), labelWidth: 70)
+                }
+                if let live = s.vibratoLive {
+                    MetricRowView(metric: MusicalMetric("Vibrato", live.state == .detected ? live.detail : live.state.rawValue.lowercased(), live.evidence), labelWidth: 70)
                 }
                 if let last = s.events.last {
-                    MetricRowView(metric: MusicalMetric("Last event", "\(last.kind.rawValue) · \(Fmt.trackTime(last.time) ?? "")", last.assessment), labelWidth: 70)
+                    MetricRowView(metric: MusicalMetric("Last event", "\(last.kind.rawValue.lowercased()) · \(Fmt.trackTime(last.time) ?? "")", last.evidence), labelWidth: 70)
                 }
-                ForEach(s.dna.prefix(7)) { e in
-                    ShareBar(label: e.name, value: e.value, text: e.assessment.confidence == .unknown ? "—" : "\(Int((e.value * 100).rounded()))", labelWidth: 120)
-                        .help(e.detail)
-                }
-                Button("Open Music (⌘5)") { model.screen = .music }
+                Button("Open Music workspace (⌘5)") { model.screen = .music }
                     .buttonStyle(.plain)
                     .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(Theme.lime)
+                    .foregroundStyle(Theme.label)
                     .padding(.top, 4)
             } else {
-                EmptyNote(text: "Start capture to analyse pitch, stems and Song DNA.")
+                EmptyNote(text: "Start capture to analyse pitch and stems.")
             }
         }
     }

@@ -8,27 +8,30 @@ struct StemSelector: View {
 
     var body: some View {
         let snapshot = model.musical.snapshot
-        HStack(spacing: 0) {
+        HStack(spacing: 1) {
             ForEach(StemKind.allCases) { stem in
                 let available = stem == .fullMix || snapshot.availableStems.contains(stem) || !snapshot.active
-                let selected = model.musical.selected == stem
+                let selected = model.musical.selected == stem && model.musical.viewing == nil
                 Button {
                     model.musical.select(stem)
                 } label: {
                     Text(stem.label)
-                        .font(.system(size: compact ? 8.5 : 9.5, weight: .semibold))
+                        .font(.system(size: compact ? 8.5 : 9, weight: .semibold))
                         .tracking(0.6)
-                        .foregroundStyle(selected ? Theme.background : (available ? Theme.label : Theme.faint.opacity(0.6)))
+                        .foregroundStyle(selected ? Theme.value : (available ? Theme.label : Theme.faint.opacity(0.5)))
                         .padding(.horizontal, compact ? 5 : 8)
                         .padding(.vertical, 4)
-                        .background(selected ? Theme.lime : Theme.raised)
+                        .background(selected ? Theme.selection : Theme.raised)
+                        .overlay(alignment: .bottom) {
+                            if selected { Rectangle().fill(Theme.lime).frame(height: 1) }
+                        }
                 }
                 .buttonStyle(.plain)
                 .disabled(!available)
-                .help(available ? "Analyse \(stem.name.lowercased())" : "\(snapshot.separatorName) does not separate \(stem.name.lowercased()). A separation model that provides it can be registered in StemSeparatorRegistry.")
+                .help(available ? "Analyse \(stem.name.lowercased())" : "\(snapshot.separator.name) does not separate \(stem.name.lowercased()). A separator that provides it can be registered in StemSeparatorRegistry.")
             }
         }
-        .overlay(Rectangle().stroke(Theme.separator, lineWidth: 0.5))
+        .background(Theme.separator)
     }
 }
 
@@ -37,194 +40,440 @@ struct MusicView: View {
 
     var body: some View {
         @Bindable var musical = model.musical
-        let s = musical.snapshot
+        let s = musical.displayed
         VStack(spacing: 0) {
-            header(s)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+            MusicHeader(snapshot: s)
             Hairline()
-            if !s.active {
-                EmptyNote(text: "Musical analysis runs on captured audio. Start capture (⌘K) and play something.")
-                    .padding(20)
+            if !s.active && !s.archived {
+                VStack(alignment: .leading, spacing: 10) {
+                    EmptyNote(text: "Musical analysis runs on captured audio. Start capture (⌘K) and play something.")
+                    if !s.recent.isEmpty {
+                        RecentTracksCell(recent: s.recent)
+                    }
+                }
+                .padding(16)
                 Spacer()
             } else {
-                ScrollView {
-                    VStack(spacing: 10) {
-                        Text("Musical analysis is interpretive. Values calculated from the analysis signal are DERIVED; stems and every classification are INFERRED estimates with the basis shown on each tag. Nothing here identifies a person, their sex or gender, or their training.")
-                            .font(Theme.ui(10))
-                            .foregroundStyle(Theme.faint)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        if s.source.isPitched {
-                            pitchRow(s)
-                            Panel("Performance Timeline", detail: "click to move the cursor · \(s.timeline.count) points") {
-                                PerformanceTimeline(points: s.timeline, events: s.events, range: s.source.pitchRange, cursor: $musical.cursorTime)
-                                    .frame(height: 230)
-                                CursorReadout(snapshot: s, cursor: musical.cursorTime)
-                                    .padding(.top, 6)
+                HStack(spacing: 1) {
+                    ScrollView {
+                        SeamStack {
+                            switch s.source.workspace {
+                            case .vocal: VocalWorkspace(s: s, cursor: $musical.cursorTime)
+                            case .bass: BassWorkspace(s: s, cursor: $musical.cursorTime)
+                            case .percussive: PercussiveWorkspace(s: s)
+                            case .tonal: TonalWorkspace(s: s, cursor: $musical.cursorTime)
                             }
-                            HStack(alignment: .top, spacing: 10) {
-                                Panel("Vibrato", detail: "pitch trajectory") {
-                                    PitchTrajectory(points: s.recentContour).frame(height: 110).padding(.bottom, 6)
-                                    MetricListView(metrics: s.vibrato, labelWidth: 120)
-                                }
-                                Panel("Observed Vocal Agility") {
-                                    MetricListView(metrics: s.agility, labelWidth: 120)
-                                }
-                                Panel("Register Indicators", detail: "acoustic, not physiological") {
-                                    if s.registers.isEmpty {
-                                        EmptyNote(text: s.source == .vocals || s.source == .fullMix ? "Waiting for enough voiced audio." : "Shown for vocals and the full mix.")
-                                    } else {
-                                        ForEach(s.registers) { r in
-                                            ShareBar(label: r.kind.rawValue, value: r.share, text: "\(Int((r.share * 100).rounded()))%", assessment: r.assessment)
-                                        }
-                                    }
-                                }
-                            }
-                            HStack(alignment: .top, spacing: 10) {
-                                Panel("Vocal Performance", detail: "acoustic observations") {
-                                    MetricListView(metrics: s.performance, labelWidth: 140)
-                                }
-                                Panel("Vocal Style Indicators") {
-                                    MetricListView(metrics: s.style, labelWidth: 130)
-                                    Text("Genre or training classifiers are omitted: no validated model backs them.")
-                                        .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 4)
-                                }
-                                Panel("Vocal Signature", detail: "recording-level, not biometric") {
-                                    MetricListView(metrics: s.signature, labelWidth: 120)
-                                }
-                            }
-                            HStack(alignment: .top, spacing: 10) {
-                                Panel("Harmonics", detail: s.source == .fullMix ? "full mix" : "\(s.source.name.lowercased()) (fill) vs full mix (outline)") {
-                                    HarmonicBars(selected: s.harmonics, comparison: s.source == .fullMix ? nil : s.harmonicsFullMix, selectedName: s.source.name)
-                                        .frame(height: 130)
-                                    harmonicTable(s)
-                                }
-                                Panel("Formants & Spectrum") {
-                                    formants(s)
-                                    MetricListView(metrics: s.spectral, labelWidth: 130, empty: "Gathering spectrum.")
-                                }
-                                EventsPanel(events: s.events, cursor: $musical.cursorTime)
-                            }
-                        } else {
-                            Panel(s.source.name) {
-                                EmptyNote(text: "\(s.source.name) is analysed for dynamics and spectrum only; pitch analysis does not apply to a percussive stem.")
-                                MetricListView(metrics: s.spectral, labelWidth: 130, empty: "Gathering spectrum.")
-                            }
-                        }
-                        Panel("Frequency Occupancy", detail: "long-term 1/3-octave level per stem, 0 to −40 dB") {
-                            OccupancyChart(bands: s.occupancyBands, rows: s.occupancy)
-                                .frame(height: CGFloat(max(s.occupancy.count, 1)) * 26 + 18)
-                        }
-                        HStack(alignment: .top, spacing: 10) {
-                            MaskingPanel(pairs: s.masking)
-                            StemDynamicsPanel(rows: s.stemDynamics, quality: s.separatorQuality)
-                        }
-                        HStack(alignment: .top, spacing: 10) {
-                            SongDNAPanel(entries: s.dna, characteristics: s.characteristics)
-                            RecentAnalysesPanel(recent: s.recent)
+                            SharedWorkspace(s: s)
                         }
                     }
-                    .padding(12)
+                    EvidenceInspector(inspected: musical.inspected) { musical.inspected = nil }
+                        .frame(width: 300)
                 }
+                .background(Theme.separator)
+                .environment(\.evidenceInspectorHost, true)
+            }
+        }
+    }
+}
+
+struct MusicHeader: View {
+    let snapshot: MusicalSnapshot
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let s = snapshot
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                StemSelector()
+                VStack(alignment: .leading, spacing: 1) {
+                    if s.source.isEstimated {
+                        Text(s.separator.stemLabel.uppercased()).font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(Theme.amber)
+                        HStack(spacing: 10) {
+                            pair("MODEL", s.separator.model ?? "none (\(s.separator.name))")
+                            pair("VERSION", s.separator.modelVersion ?? "—")
+                            pair("SEPARATION QUALITY", s.stemQuality[s.source]?.maskClarity.map { String(format: "mask clarity %.2f", $0) } ?? "—")
+                        }
+                    } else {
+                        Text("CAPTURED SYSTEM MIX · NOT SEPARATED").font(.system(size: 9, weight: .semibold)).tracking(0.7).foregroundStyle(Theme.label)
+                        Text("Pitch follows the most periodic source, which may not be the voice.").font(Theme.ui(9.5)).foregroundStyle(Theme.faint)
+                    }
+                }
+                .help(s.separator.method)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 1) {
+                    Text([s.trackTitle, s.trackArtist].compactMap { $0 }.joined(separator: " — ").ifEmpty("Untitled capture"))
+                        .font(Theme.ui(11, weight: .medium)).foregroundStyle(Theme.value).lineLimit(1)
+                    Text(String(format: "%@ analysed · analysis %@ · pitch %@ · separation latency %.2f s%@", Fmt.duration(s.analysedSeconds) ?? "—", Fmt.rate(s.analysisRate) ?? "—", Fmt.rate(s.pitchRate) ?? "—", s.separator.latencySeconds, s.droppedSamples > 0 ? " · \(s.droppedSamples) dropped" : ""))
+                        .font(Theme.mono(9)).foregroundStyle(Theme.label).lineLimit(1)
+                }
+                ToolbarButton(title: "Reset") { model.musical.reset() }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(Theme.panel)
+            if s.archived {
+                Hairline()
+                HStack(spacing: 10) {
+                    Text("ARCHIVED ANALYSIS").font(.system(size: 9, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.amber)
+                    Text("Vocal-stem results frozen when the track changed. Live capture continues in the background.").font(Theme.ui(10)).foregroundStyle(Theme.label)
+                    Spacer()
+                    ToolbarButton(title: "Return to live") { model.musical.open(nil) }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Theme.raised)
             }
         }
     }
 
-    private func header(_ s: MusicalSnapshot) -> some View {
-        HStack(spacing: 12) {
-            StemSelector()
-            Spacer()
-            VStack(alignment: .trailing, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text("SEPARATOR").font(.system(size: 8.5, weight: .semibold)).tracking(0.8).foregroundStyle(Theme.faint)
-                    Text(s.separatorName.isEmpty ? "—" : s.separatorName).font(Theme.mono(10)).foregroundStyle(Theme.value)
-                    AssessmentTag(assessment: .inferred(s.separatorQuality, s.separatorMethod + " Stem-based values inherit this ceiling."))
-                }
-                Text(String(format: "%@ · analysis %@ · pitch %@ · latency %.2f s · %@ analysed%@", s.trackTitle ?? "untitled capture", Fmt.rate(s.analysisRate) ?? "—", Fmt.rate(s.pitchRate) ?? "—", s.latencySeconds, Fmt.duration(s.analysedSeconds) ?? "—", s.droppedSamples > 0 ? " · \(s.droppedSamples) dropped" : ""))
-                    .font(Theme.mono(9.5)).foregroundStyle(Theme.label).lineLimit(1)
-            }
-            ToolbarButton(title: "Reset") { model.musical.reset() }
+    private func pair(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 4) {
+            QuietLabel(label)
+            Text(value).font(Theme.mono(9.5)).foregroundStyle(Theme.value)
         }
     }
+}
 
-    @ViewBuilder
-    private func pitchRow(_ s: MusicalSnapshot) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Panel("Observed Vocal Range", detail: "in this recording") {
-                if let p = s.pitch {
-                    HStack(alignment: .top, spacing: 18) {
-                        BigReadout(label: "Lowest detected", primary: MusicMath.noteName(p.minHz), secondary: "\(Int(p.minHz.rounded())) Hz")
-                        BigReadout(label: "Highest detected", primary: MusicMath.noteName(p.maxHz), secondary: "\(Int(p.maxHz.rounded())) Hz")
-                        BigReadout(label: "Observed span", primary: String(format: "%.0f st", p.spanSemitones), secondary: nil)
-                    }
-                    .padding(.bottom, 6)
-                    MetricRowView(metric: MusicalMetric("Median F0", MusicMath.describe(p.medianHz), s.pitchAssessment))
-                    MetricRowView(metric: MusicalMetric("Mean F0", MusicMath.describe(p.meanHz), s.pitchAssessment))
-                    MetricRowView(metric: MusicalMetric("Voiced time", Fmt.duration(p.voicedSeconds), s.pitchAssessment))
-                    Text("Observed vocal range in this recording only. A recording contains only the notes that occur in it.")
-                        .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 4)
+struct TimelineCell: View {
+    let s: MusicalSnapshot
+    var lanes: TimelineLanes = .vocal
+    var height: CGFloat = 330
+    @Binding var cursor: Double?
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Cell("Performance Timeline", detail: "\(s.source.name.lowercased()) · F0 log scale · \(s.timeline.count) points · click to place cursor") {
+            PerformanceTimeline(points: s.timeline, events: s.events, onsets: s.character.onsetTimes, lanes: lanes, cursor: $cursor) { event in
+                model.musical.inspect(event.kind.rawValue, EventsCell.summary(event), event.evidence)
+            }
+            .frame(height: height)
+            CursorReadout(snapshot: s, cursor: cursor)
+                .padding(.top, 6)
+        }
+    }
+}
+
+struct VocalWorkspace: View {
+    let s: MusicalSnapshot
+    @Binding var cursor: Double?
+
+    var body: some View {
+        TimelineCell(s: s, cursor: $cursor)
+        SeamRow {
+            RangeCell(s: s).frame(minWidth: 330)
+            DistributionCell(s: s)
+            VibratoCell(s: s)
+        }
+        SeamRow {
+            Cell("Performance Measurements", detail: "measurements, not ratings") {
+                MetricColumns(metrics: s.performance, labelWidth: 150)
+            }
+            EventsCell(events: s.events, cursor: $cursor)
+                .frame(width: 420)
+        }
+        SeamRow {
+            HarmonicsCell(harmonics: s.harmonics)
+            Cell("Formants", detail: "LPC resonances of the signal") {
+                if let f = s.formants {
+                    MetricRowView(metric: MusicalMetric("F1", f.f1.flatMap { Fmt.frequency($0) }, f.evidence), labelWidth: 40)
+                    MetricRowView(metric: MusicalMetric("F2", f.f2.flatMap { Fmt.frequency($0) }, f.evidence), labelWidth: 40)
+                    MetricRowView(metric: MusicalMetric("F3", f.f3.flatMap { Fmt.frequency($0) }, f.evidence), labelWidth: 40)
                 } else {
-                    EmptyNote(text: "Waiting for voiced frames (YIN confidence ≥ 0.8).")
+                    EmptyNote(text: "Needs voiced frames.")
                 }
             }
-            Panel("Vocal Pitch Profile") {
-                if let p = s.pitch {
-                    MetricRowView(metric: MusicalMetric("P10", MusicMath.describe(p.p10Hz), s.pitchAssessment))
-                    MetricRowView(metric: MusicalMetric("P50", MusicMath.describe(p.medianHz), s.pitchAssessment))
-                    MetricRowView(metric: MusicalMetric("P90", MusicMath.describe(p.p90Hz), s.pitchAssessment))
-                    MetricRowView(metric: MusicalMetric("Pitch variability", MusicMath.level(p.stdSemitones, low: 2.5, high: 5), .derived(s.pitchAssessment.score, String(format: "F0 standard deviation %.1f semitones.", p.stdSemitones))))
-                    if let profile = s.profile {
-                        MetricRowView(metric: MusicalMetric("Observed profile", profile.label, profile.assessment))
-                    } else if s.source == .vocals || s.source == .fullMix {
-                        MetricRowView(metric: MusicalMetric("Observed profile", nil, .unknown("Needs at least 10 s of voiced frames.")))
-                    }
-                    Text(PitchProfileClassifier.disclaimer + " It describes this recording, not the singer.")
-                        .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 4)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    EmptyNote(text: "Waiting for voiced frames.")
-                }
+            .frame(width: 240)
+            Cell("Dynamics", detail: "whole track") {
+                MetricListView(metrics: s.character.metrics, labelWidth: 120, empty: "Gathering.")
             }
-            Panel("Current Pitch", detail: "relative to this recording") {
-                if let f0 = s.currentF0 {
-                    BigReadout(label: "Current F0", primary: "\(Int(f0.rounded())) Hz", secondary: "≈ \(MusicMath.noteName(f0))")
-                        .padding(.bottom, 6)
-                    if let r = s.relative {
-                        MetricRowView(metric: MusicalMetric("From median", String(format: "%+.1f semitones", r.semitonesFromMedian), r.assessment))
-                        MetricRowView(metric: MusicalMetric("Recording percentile", String(format: "%.1f%%", r.percentile * 100), r.assessment))
-                        MetricRowView(metric: MusicalMetric("z-score", String(format: "%+.2f", r.zScore), r.assessment))
-                        MetricRowView(metric: MusicalMetric("Classification", r.classification, r.assessment, emphasis: r.classification.hasPrefix("EXTREME") ? .warning : .normal))
-                    }
+        }
+        SeamRow {
+            SpectrumCell(s: s)
+            SpectrogramCell(s: s)
+            Cell("Register Indicators", detail: "acoustic, not physiological") {
+                if s.registers.isEmpty {
+                    EmptyNote(text: "Needs voiced frames.")
                 } else {
-                    BigReadout(label: "Current F0", primary: "unvoiced", secondary: s.currentConfidence.map { String(format: "YIN confidence %.2f", $0) })
+                    ForEach(s.registers) { r in
+                        ShareBar(label: r.kind.rawValue, value: r.share, text: String(format: "%.0f %%", r.share * 100), evidence: r.evidence, labelWidth: 100)
+                    }
                 }
             }
         }
     }
+}
 
-    @ViewBuilder
-    private func harmonicTable(_ s: MusicalSnapshot) -> some View {
-        if let h = s.harmonics {
-            let names = ["Fundamental", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"]
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(h.ratios.prefix(5).enumerated()), id: \.offset) { i, ratio in
-                    MetricRowView(metric: MusicalMetric(names[i], String(format: "%.0f%%", ratio * 100), .derived(s.pitchAssessment.score, "Mean amplitude of the harmonic nearest \(i + 1) × F0 relative to the fundamental over \(h.frames) voiced frames.")), labelWidth: 100)
+struct BassWorkspace: View {
+    let s: MusicalSnapshot
+    @Binding var cursor: Double?
+
+    var body: some View {
+        TimelineCell(s: s, lanes: [.onsets], height: 260, cursor: $cursor)
+        SeamRow {
+            Cell("Fundamental & Notes", detail: "estimated bass stem") {
+                MetricListView(metrics: s.character.metrics, labelWidth: 130, empty: "Gathering.")
+            }
+            Cell("Bass Note Distribution", detail: "pitch class, % of confident note time") {
+                PitchClassBars(histogram: s.character.noteHistogram).frame(height: 150)
+            }
+            HarmonicsCell(harmonics: s.harmonics)
+        }
+        SeamRow {
+            Cell("Dynamic Envelope", detail: "dB re track peak · onsets below") {
+                EnvelopePlot(envelope: s.character.envelope, step: s.character.envelopeStep, onsets: s.character.onsetTimes).frame(height: 150)
+            }
+            SpectrumCell(s: s)
+            SpectrogramCell(s: s)
+        }
+    }
+}
+
+struct PercussiveWorkspace: View {
+    let s: MusicalSnapshot
+
+    var body: some View {
+        Cell("Envelope & Onsets", detail: "dB re track peak · \(s.character.onsetTimes.count) onsets") {
+            EnvelopePlot(envelope: s.character.envelope, step: s.character.envelopeStep, onsets: s.character.onsetTimes).frame(height: 260)
+            Text("Pitch, vibrato, range and register do not apply to a percussive stem and are not computed.")
+                .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 6)
+        }
+        SeamRow {
+            Cell("Transients & Dynamics", detail: "estimated drum stem") {
+                MetricListView(metrics: s.character.metrics, labelWidth: 140, empty: "Gathering.")
+            }
+            SpectrumCell(s: s)
+            SpectrogramCell(s: s)
+        }
+    }
+}
+
+struct TonalWorkspace: View {
+    let s: MusicalSnapshot
+    @Binding var cursor: Double?
+
+    var body: some View {
+        TimelineCell(s: s, lanes: [.onsets], height: 260, cursor: $cursor)
+        SeamRow {
+            Cell("Spectral & Dynamic Measures", detail: "estimated \(s.source.name.lowercased()) stem") {
+                MetricListView(metrics: s.character.metrics, labelWidth: 130, empty: "Gathering.")
+            }
+            HarmonicsCell(harmonics: s.harmonics)
+        }
+        SeamRow {
+            SpectrumCell(s: s)
+            SpectrogramCell(s: s)
+        }
+    }
+}
+
+struct SharedWorkspace: View {
+    let s: MusicalSnapshot
+
+    var body: some View {
+        SeamRow {
+            Cell("Frequency Occupancy", detail: "long-term 1/3-octave level per stem, 0 to −40 dB") {
+                OccupancyChart(bands: s.occupancyBands, rows: s.occupancy)
+                    .frame(height: CGFloat(max(s.occupancy.count, 1)) * 22 + 16)
+            }
+            MaskingCell(pairs: s.masking)
+                .frame(width: 420)
+        }
+        StemDynamicsCell(rows: s.stemDynamics, quality: s.stemQuality)
+        SeamRow {
+            Cell("Observed Characteristics", detail: "measured dimensions of this recording") {
+                if s.dna.isEmpty {
+                    EmptyNote(text: "Needs 5 s of audio.")
+                } else {
+                    ForEach(s.dna) { e in
+                        MetricRowView(metric: MusicalMetric(e.name.capitalized, e.value, e.evidence), labelWidth: 150)
+                    }
                 }
             }
-            .padding(.top, 6)
-        } else {
-            EmptyNote(text: "Needs voiced frames.")
+            .frame(width: 420)
+            RecentTracksCell(recent: s.recent)
+        }
+    }
+}
+
+struct RangeCell: View {
+    let s: MusicalSnapshot
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Cell("Observed Range", detail: "in this recording, not the singer's range") {
+            if let p = s.pitch {
+                HStack(alignment: .top, spacing: 16) {
+                    InspectableReadout(label: "Voiced", primary: Fmt.duration(p.voicedSeconds) ?? "—", secondary: String(format: "%.0f %% of analysed time", p.voicedCoverage * 100), evidence: s.pitchEvidence)
+                    InspectableReadout(label: "Valid frames", primary: "\(p.voicedFrames)", secondary: "of \(p.analysedFrames)", evidence: s.pitchEvidence)
+                    InspectableReadout(label: "Pitch conf.", primary: String(format: "%.2f", p.meanConfidence), secondary: "mean YIN", evidence: s.pitchEvidence)
+                }
+                .padding(.bottom, 8)
+                HStack(spacing: 0) {
+                    ForEach(["STATE", "LOW", "HIGH", "SPAN", "SUPPORT"], id: \.self) { h in
+                        QuietLabel(h).frame(maxWidth: .infinity, alignment: h == "STATE" ? .leading : .trailing)
+                    }
+                }
+                .padding(.bottom, 3)
+                ForEach(p.ranges) { bound in
+                    Button {
+                        model.musical.inspect("\(bound.state.rawValue) extreme", describe(bound), s.pitchEvidence.limited("State rule: \(bound.state.rule)."))
+                    } label: {
+                        HStack(spacing: 0) {
+                            Text(bound.state.rawValue).font(.system(size: 9, weight: .semibold)).foregroundStyle(bound.state == .confirmed ? Theme.value : Theme.label).frame(maxWidth: .infinity, alignment: .leading)
+                            cell(bound.low.map { MusicMath.noteName($0.hz) })
+                            cell(bound.high.map { MusicMath.noteName($0.hz) })
+                            cell(bound.spanSemitones.map { String(format: "%.0f st", $0) })
+                            cell(support(bound))
+                        }
+                        .padding(.vertical, 2.5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(bound.state.rule)
+                }
+                Text("A single frame cannot set a sustained or confirmed extreme. Detected extremes are frame percentiles and may include tracking errors.")
+                    .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 5).fixedSize(horizontal: false, vertical: true)
+            } else {
+                EmptyNote(text: "Waiting for 1 s of voiced frames (YIN confidence ≥ 0.8).")
+                EvidenceBadge(title: "Observed range", value: "—", evidence: s.pitchEvidence)
+            }
         }
     }
 
-    @ViewBuilder
-    private func formants(_ s: MusicalSnapshot) -> some View {
-        if let f = s.formants {
-            MetricRowView(metric: MusicalMetric("F1", f.f1.flatMap { Fmt.frequency($0) }, f.assessment), labelWidth: 130)
-            MetricRowView(metric: MusicalMetric("F2", f.f2.flatMap { Fmt.frequency($0) }, f.assessment), labelWidth: 130)
-            MetricRowView(metric: MusicalMetric("F3", f.f3.flatMap { Fmt.frequency($0) }, f.assessment), labelWidth: 130)
-        } else {
-            EmptyNote(text: "Formants are estimated for vocals and the full mix.")
+    private func describe(_ bound: RangeBound) -> String {
+        let low = bound.low.map { "\(MusicMath.noteName($0.hz)) \(Int($0.hz.rounded())) Hz" } ?? "—"
+        let high = bound.high.map { "\(MusicMath.noteName($0.hz)) \(Int($0.hz.rounded())) Hz" } ?? "—"
+        return "\(low) – \(high)"
+    }
+
+    private func support(_ bound: RangeBound) -> String? {
+        switch bound.state {
+        case .detected:
+            guard let low = bound.low, let high = bound.high else { return nil }
+            return "\(low.support)/\(high.support) fr"
+        default:
+            guard let low = bound.low, let high = bound.high else { return nil }
+            return String(format: "%.1f/%.1f s", low.duration, high.duration)
+        }
+    }
+
+    private func cell(_ text: String?) -> some View {
+        Text(text ?? "—").font(Theme.mono(10.5)).foregroundStyle(text == nil ? Theme.unknown : Theme.value).frame(maxWidth: .infinity, alignment: .trailing)
+    }
+}
+
+struct DistributionCell: View {
+    let s: MusicalSnapshot
+
+    var body: some View {
+        Cell("Pitch Distribution", detail: "voiced frames") {
+            if let p = s.pitch {
+                HStack(alignment: .top, spacing: 16) {
+                    InspectableReadout(label: "P10", primary: MusicMath.noteName(p.p10Hz), secondary: "\(Int(p.p10Hz.rounded())) Hz", evidence: s.pitchEvidence)
+                    InspectableReadout(label: "P50", primary: MusicMath.noteName(p.medianHz), secondary: "\(Int(p.medianHz.rounded())) Hz", evidence: s.pitchEvidence)
+                    InspectableReadout(label: "P90", primary: MusicMath.noteName(p.p90Hz), secondary: "\(Int(p.p90Hz.rounded())) Hz", evidence: s.pitchEvidence)
+                }
+                .padding(.bottom, 8)
+                if let f0 = s.currentF0, let r = s.relative {
+                    MetricRowView(metric: MusicalMetric("Current F0", "\(Int(f0.rounded())) Hz · \(MusicMath.noteName(f0))", r.evidence), labelWidth: 100)
+                    MetricRowView(metric: MusicalMetric("From median", String(format: "%+.1f st · P%.0f", r.semitonesFromMedian, r.percentile * 100), r.evidence), labelWidth: 100)
+                    MetricRowView(metric: MusicalMetric("Position", r.classification, r.evidence), labelWidth: 100)
+                } else {
+                    MetricRowView(metric: MusicalMetric("Current F0", s.currentConfidence.map { String(format: "unvoiced · YIN %.2f", $0) } ?? "unvoiced", .measured("YIN", input: s.source.name, window: "Current frame", samples: 1)), labelWidth: 100)
+                }
+                if let profile = s.profile {
+                    Hairline().padding(.vertical, 6)
+                    MetricRowView(metric: MusicalMetric("Profile", profile.label, profile.evidence), labelWidth: 60)
+                    ShareBar(label: "< 196 Hz", value: profile.lowerShare, text: String(format: "%.0f %%", profile.lowerShare * 100), labelWidth: 70)
+                    ShareBar(label: "196–294 Hz", value: profile.midShare, text: String(format: "%.0f %%", profile.midShare * 100), labelWidth: 70)
+                    ShareBar(label: "≥ 294 Hz", value: profile.higherShare, text: String(format: "%.0f %%", profile.higherShare * 100), labelWidth: 70)
+                    Text(PitchProfileClassifier.disclaimer)
+                        .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 4).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                EmptyNote(text: "Waiting for voiced frames.")
+            }
+        }
+    }
+}
+
+struct VibratoCell: View {
+    let s: MusicalSnapshot
+
+    var body: some View {
+        Cell("Vibrato", detail: "live window and track aggregate") {
+            HStack(spacing: 6) {
+                QuietLabel(String(format: "Live window · %.1f s", VibratoLive.windowSeconds))
+                Spacer()
+                if let live = s.vibratoLive {
+                    EvidenceBadge(title: "Live vibrato", value: live.detail, evidence: live.evidence)
+                }
+            }
+            if let live = s.vibratoLive {
+                Text(live.state.rawValue).font(.system(size: 10, weight: .semibold)).foregroundStyle(live.state == .detected ? Theme.value : Theme.label).padding(.top, 2)
+                Text(live.detail).font(Theme.mono(9.5)).foregroundStyle(Theme.label).lineLimit(2)
+            }
+            PitchTrajectory(points: s.recentContour, emptyText: String(format: "No voiced material in current %.1f s window", VibratoLive.windowSeconds))
+                .frame(height: 70)
+                .padding(.vertical, 5)
+            QuietLabel("Track aggregate").padding(.top, 2).padding(.bottom, 2)
+            MetricListView(metrics: s.vibrato, labelWidth: 80, empty: "Needs 1 s of voiced frames.")
+        }
+    }
+}
+
+struct HarmonicsCell: View {
+    let harmonics: HarmonicProfile?
+
+    var body: some View {
+        Cell("Harmonics", detail: "dB re fundamental (F0 = 0.0 dB)") {
+            if let h = harmonics {
+                HarmonicBars(levels: h.levelsDB).frame(height: 110)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), alignment: .leading, spacing: 2) {
+                    ForEach(Array(h.levelsDB.enumerated()), id: \.offset) { i, level in
+                        HStack(spacing: 4) {
+                            Text(i == 0 ? "F0" : "H\(i + 1)").font(Theme.mono(9)).foregroundStyle(Theme.faint)
+                            Text(String(format: "%+.1f dB", level)).font(Theme.mono(9.5)).foregroundStyle(Theme.value)
+                        }
+                    }
+                }
+                .padding(.vertical, 5)
+                .help(HarmonicProfile.reference)
+                MetricRowView(metric: MusicalMetric("Richness", String(format: "%+.1f dB (H2–H8 re F0)", h.richnessDB), h.evidence), labelWidth: 90)
+                MetricRowView(metric: MusicalMetric("Decay", String(format: "%+.1f dB / harmonic", h.decayDBPerHarmonic), h.evidence), labelWidth: 90)
+                MetricRowView(metric: MusicalMetric("Odd / even", h.oddEvenDB.map { String(format: "%+.1f dB", $0) }, h.evidence), labelWidth: 90)
+                MetricRowView(metric: MusicalMetric("Density", "\(h.density) of \(h.levelsDB.count) within 20 dB of strongest", h.evidence), labelWidth: 90)
+            } else {
+                EmptyNote(text: "Needs voiced frames.")
+            }
+        }
+    }
+}
+
+struct SpectrumCell: View {
+    let s: MusicalSnapshot
+
+    var body: some View {
+        Cell("Long-term Spectrum", detail: "1/3 octave · dB re loudest band") {
+            BandSpectrum(bands: s.occupancyBands, levels: s.character.spectrum).frame(height: 140)
+        }
+    }
+}
+
+struct SpectrogramCell: View {
+    let s: MusicalSnapshot
+
+    var body: some View {
+        Cell("Spectrogram", detail: "\(s.source.name.lowercased()) · log frequency · 80 dB") {
+            if let image = s.stemSpectrogram {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.medium)
+                    .frame(height: 140)
+            } else {
+                EmptyNote(text: s.archived ? "Not kept for archived tracks." : "Gathering.")
+                    .frame(height: 140)
+            }
         }
     }
 }
@@ -236,177 +485,187 @@ struct CursorReadout: View {
     var body: some View {
         if let cursor, let point = snapshot.timeline.min(by: { abs($0.time - cursor) < abs($1.time - cursor) }) {
             let nearby = snapshot.events.filter { abs($0.time - cursor) < 1.5 }
-            HStack(spacing: 18) {
-                Text("CURSOR \(Fmt.trackTime(cursor) ?? "")").font(Theme.mono(10, weight: .semibold)).foregroundStyle(Theme.value)
-                Text(point.f0 > 0 ? "\(Int(point.f0.rounded())) Hz · \(MusicMath.noteName(Double(point.f0)))" : "unvoiced").font(Theme.mono(10)).foregroundStyle(Theme.label)
-                Text(String(format: "level %.1f dBFS", point.level)).font(Theme.mono(10)).foregroundStyle(Theme.label)
-                Text(point.register?.rawValue ?? "—").font(Theme.mono(10)).foregroundStyle(Theme.label)
-                if point.vibrato { Text("vibrato").font(Theme.mono(10)).foregroundStyle(Theme.value) }
+            HStack(spacing: 16) {
+                Text("CURSOR \(Fmt.trackTime(cursor) ?? "")").font(Theme.mono(9.5, weight: .semibold)).foregroundStyle(Theme.value)
+                Text(point.f0 > 0 ? "\(Int(point.f0.rounded())) Hz · \(MusicMath.noteName(Double(point.f0))) · conf \(String(format: "%.2f", point.confidence))" : "unvoiced").font(Theme.mono(9.5)).foregroundStyle(Theme.label)
+                Text(String(format: "level %.1f dBFS", point.level)).font(Theme.mono(9.5)).foregroundStyle(Theme.label)
+                Text(point.register?.rawValue ?? "—").font(Theme.mono(9.5)).foregroundStyle(Theme.label)
+                if point.vibrato { Text("vibrato").font(Theme.mono(9.5)).foregroundStyle(Theme.value) }
                 ForEach(nearby) { e in
-                    Text("▲ \(e.kind.rawValue)").font(Theme.mono(10)).foregroundStyle(Theme.amber)
+                    Text(e.kind.rawValue).font(Theme.mono(9.5)).foregroundStyle(Theme.amber)
                 }
                 Spacer()
             }
         } else {
-            Text("Click the timeline or an event to inspect a moment. Lanes: F0 (log scale), vibrato, level, register indicator (shade), events.")
+            Text("Lanes: F0 (bright = YIN confidence ≥ 0.9), vibrato on validated notes, level (48 dB span), register indicator (shade), events. Click to inspect a moment.")
                 .font(Theme.ui(9.5)).foregroundStyle(Theme.faint)
         }
     }
 }
 
-struct EventsPanel: View {
+struct EventsCell: View {
     let events: [VocalEvent]
     @Binding var cursor: Double?
+    @Environment(AppModel.self) private var model
+
+    static func summary(_ e: VocalEvent) -> String {
+        var parts: [String] = [String(format: "at %@ for %.2f s", Fmt.trackTime(e.time) ?? "", e.duration)]
+        if let a = e.pitchBefore { parts.append("before \(MusicMath.noteName(a)) \(Int(a.rounded())) Hz") }
+        if let b = e.pitchAfter { parts.append("after \(MusicMath.noteName(b)) \(Int(b.rounded())) Hz") }
+        if let i = e.interval { parts.append(String(format: "interval %+.1f st", i)) }
+        if let r = e.rate { parts.append("rate \(r)") }
+        if let p = e.peakLevel { parts.append(String(format: "peak %.1f dBFS", p)) }
+        parts.append("threshold \(e.threshold)")
+        return parts.joined(separator: " · ")
+    }
 
     var body: some View {
-        Panel("Extreme Vocal Events", detail: "\(events.count)") {
+        Cell("Events", detail: "\(events.count) · evidence-gated") {
             if events.isEmpty {
-                EmptyNote(text: "Relative events start after 10 s of voiced audio.")
+                EmptyNote(text: "Events are evaluated after 15 s of voiced audio, on notes with confidence ≥ 0.85.")
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(events.reversed()) { e in
                             Button {
                                 cursor = e.time
+                                model.musical.inspect(e.kind.rawValue, EventsCell.summary(e), e.evidence)
                             } label: {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                    Text(Fmt.trackTime(e.time) ?? "").font(Theme.mono(9.5)).foregroundStyle(Theme.faint).frame(width: 36, alignment: .leading)
+                                    Text(Fmt.trackTime(e.time) ?? "").font(Theme.mono(9.5)).foregroundStyle(Theme.faint).frame(width: 34, alignment: .leading)
                                     VStack(alignment: .leading, spacing: 1) {
-                                        Text(e.kind.rawValue.uppercased()).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.amber)
-                                        Text(e.detail).font(Theme.mono(9.5)).foregroundStyle(Theme.label).lineLimit(2)
+                                        Text(e.kind.rawValue).font(.system(size: 9, weight: .semibold)).tracking(0.4).foregroundStyle(Theme.amber)
+                                        Text(e.detail).font(Theme.mono(9.5)).foregroundStyle(Theme.label).lineLimit(1)
                                     }
                                     Spacer(minLength: 0)
-                                    AssessmentTag(assessment: e.assessment)
+                                    EvidenceBadge(title: e.kind.rawValue, value: EventsCell.summary(e), evidence: e.evidence)
                                 }
+                                .padding(.vertical, 3)
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
                     }
                 }
-                .frame(maxHeight: 260)
+                .frame(maxHeight: 230)
             }
         }
     }
 }
 
-struct MaskingPanel: View {
+struct MaskingCell: View {
     let pairs: [MaskingPair]
 
     var body: some View {
-        Panel("Potential Masking", detail: "estimated stems") {
+        Cell("Potential Masking", detail: "estimated stems") {
             if pairs.isEmpty {
-                EmptyNote(text: "No stem pair shares ≥ 15% of its energy in contested bands.")
+                EmptyNote(text: "No stem pair shares ≥ 15 % of its energy in contested bands.")
             } else {
-                VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(pairs) { p in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text("\(p.a.label) ↔ \(p.b.label)").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.value).frame(width: 150, alignment: .leading)
-                            Text("\(Fmt.axisFrequency(p.lowHz))–\(Fmt.axisFrequency(p.highHz)) Hz").font(Theme.mono(10)).foregroundStyle(Theme.label).frame(width: 110, alignment: .leading)
-                            Text(String(format: "overlap %.0f%%", p.overlap * 100)).font(Theme.mono(10)).foregroundStyle(Theme.label)
+                            Text("\(p.a.label) ↔ \(p.b.label)").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.value).frame(width: 120, alignment: .leading)
+                            Text("\(Fmt.axisFrequency(p.lowHz))–\(Fmt.axisFrequency(p.highHz)) Hz").font(Theme.mono(9.5)).foregroundStyle(Theme.label)
                             Spacer()
-                            Text(p.level).font(.system(size: 9.5, weight: .bold)).foregroundStyle(p.level == "HIGH" ? Theme.amber : Theme.value)
-                            AssessmentTag(assessment: p.assessment)
+                            Text(String(format: "%.0f %% overlap", p.overlap * 100)).font(Theme.mono(9.5)).foregroundStyle(Theme.value)
+                            EvidenceBadge(title: "\(p.a.name) ↔ \(p.b.name)", value: String(format: "%.0f %% overlap", p.overlap * 100), evidence: p.evidence)
                         }
                     }
-                    Text("Potential masking only; overlap does not mean the mix is wrong.").font(Theme.ui(9.5)).foregroundStyle(Theme.faint)
+                    Text("Overlap does not mean the mix is wrong.").font(Theme.ui(9.5)).foregroundStyle(Theme.faint)
                 }
             }
         }
     }
 }
 
-struct StemDynamicsPanel: View {
+struct StemDynamicsCell: View {
     let rows: [StemDynamicsReadout]
-    let quality: Double
+    let quality: [StemKind: StemQuality]
 
     var body: some View {
-        Panel("Stem Dynamics", detail: "since track start") {
+        Cell("Stem Dynamics", detail: "since track start · dBFS / LUFS / dB") {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
-                    ForEach(["STEM", "RMS", "PEAK", "TRUE PK", "LUFS", "CREST", "RANGE", "SHARE"], id: \.self) { h in
-                        Text(h).font(.system(size: 8.5, weight: .semibold)).tracking(0.6).foregroundStyle(Theme.faint)
-                            .frame(maxWidth: .infinity, alignment: h == "STEM" ? .leading : .trailing)
+                    ForEach(["STEM", "RMS", "PEAK", "TRUE PK", "LUFS", "CREST", "RANGE", "SHARE", "MASK CLARITY"], id: \.self) { h in
+                        QuietLabel(h).frame(maxWidth: .infinity, alignment: h == "STEM" ? .leading : .trailing)
                     }
-                    Text("").frame(width: 50)
                 }
-                .padding(.bottom, 4)
+                .padding(.bottom, 3)
                 ForEach(rows) { r in
                     HStack(spacing: 0) {
-                        Text(r.stem.label).font(.system(size: 9.5, weight: .semibold)).foregroundStyle(Theme.value).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(r.stem.label).font(.system(size: 9, weight: .semibold)).foregroundStyle(r.stem.isEstimated ? Theme.label : Theme.value).frame(maxWidth: .infinity, alignment: .leading)
                         cell(Fmt.db(r.rmsDB, unit: ""))
                         cell(Fmt.db(r.peakDB, unit: ""))
                         cell(Fmt.db(r.truePeakDB, unit: ""))
                         cell(Fmt.db(r.loudness, unit: ""))
                         cell(Fmt.db(r.crestDB, unit: ""))
                         cell(Fmt.db(r.dynamicRangeDB, unit: ""))
-                        cell(String(format: "%.0f%%", r.energyShare * 100))
-                        AssessmentTag(assessment: r.stem == .fullMix
-                            ? .derived(nil, "Measured on the analysis-rate mix (sum of stems, equal to the input).")
-                            : .inferred(quality, "Measured on the estimated \(r.stem.name.lowercased()) stem; accuracy depends on the separator."))
-                            .frame(width: 50, alignment: .trailing)
+                        cell(String(format: "%.0f %%", r.energyShare * 100))
+                        cell(r.stem.isEstimated ? quality[r.stem]?.maskClarity.map { String(format: "%.2f", $0) } : "n/a")
                     }
                     .padding(.vertical, 2)
                 }
-                Text("dBFS / LUFS / dB. Range = P10–P95 of 400 ms levels. Share = energy relative to the mix.").font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 4)
+                Text("Stems are estimates from DSP separation; their meters describe the estimate. Mask clarity is the energy-weighted soft-mask value (1 = exclusive assignment).")
+                    .font(Theme.ui(9.5)).foregroundStyle(Theme.faint).padding(.top, 4)
             }
         }
     }
 
     private func cell(_ text: String?) -> some View {
-        Text(text ?? "—").font(Theme.mono(10.5)).foregroundStyle(Theme.value).frame(maxWidth: .infinity, alignment: .trailing)
+        Text(text ?? "—").font(Theme.mono(10)).foregroundStyle(Theme.value).frame(maxWidth: .infinity, alignment: .trailing)
     }
 }
 
-struct SongDNAPanel: View {
-    let entries: [DNAEntry]
-    let characteristics: [String]
-    var compact = false
-
-    var body: some View {
-        Panel("Song DNA", detail: "observations, not quality judgments") {
-            if entries.isEmpty {
-                EmptyNote(text: "Needs 5 s of audio.")
-            } else {
-                ForEach(entries) { e in
-                    ShareBar(label: e.name, value: e.value, text: e.assessment.confidence == .unknown ? "—" : "\(Int((e.value * 100).rounded()))", assessment: compact ? nil : e.assessment)
-                        .help(e.detail)
-                }
-                if !compact && !characteristics.isEmpty {
-                    Text("OBSERVED CHARACTERISTICS").font(.system(size: 8.5, weight: .semibold)).tracking(1).foregroundStyle(Theme.faint).padding(.top, 6)
-                    ForEach(characteristics, id: \.self) { c in
-                        Text(c).font(Theme.ui(11)).foregroundStyle(Theme.value)
-                    }
-                }
-            }
-        }
-    }
-}
-
-struct RecentAnalysesPanel: View {
+struct RecentTracksCell: View {
     let recent: [TrackAnalysisSummary]
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        Panel("Recent Tracks", detail: "cached summaries") {
+        Cell("Recent Tracks", detail: "click to reopen the analysis") {
             if recent.isEmpty {
-                EmptyNote(text: "Summaries appear here when the track changes.")
+                EmptyNote(text: "A track's analysis is archived here when the track changes.")
             } else {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 0) {
+                        QuietLabel("Track").frame(maxWidth: .infinity, alignment: .leading)
+                        QuietLabel("Duration").frame(width: 60, alignment: .trailing)
+                        QuietLabel("Observed range").frame(width: 170, alignment: .trailing)
+                        QuietLabel("Median F0").frame(width: 70, alignment: .trailing)
+                        QuietLabel("Vocal cov.").frame(width: 66, alignment: .trailing)
+                        QuietLabel("Events").frame(width: 50, alignment: .trailing)
+                    }
+                    .padding(.bottom, 3)
                     ForEach(recent) { r in
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(r.title).font(Theme.ui(11, weight: .medium)).foregroundStyle(Theme.value).lineLimit(1)
-                            Text([
-                                Fmt.duration(r.analysedSeconds),
-                                r.medianF0.map { "median \(MusicMath.noteName($0))" },
-                                r.spanSemitones.map { String(format: "%.0f st span", $0) },
-                                r.profile,
-                                "\(r.events) events"
-                            ].compactMap { $0 }.joined(separator: " · "))
-                            .font(Theme.mono(9.5)).foregroundStyle(Theme.label).lineLimit(1)
+                        let open = model.musical.viewing == r.id
+                        Button {
+                            model.musical.open(open ? nil : r.id)
+                        } label: {
+                            HStack(spacing: 0) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(r.title).font(Theme.ui(10.5, weight: .medium)).foregroundStyle(Theme.value).lineLimit(1)
+                                    Text(r.artist ?? "—").font(Theme.ui(9.5)).foregroundStyle(Theme.label).lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                mono(Fmt.duration(r.analysedSeconds), 60)
+                                mono(r.observedRange, 170)
+                                mono(r.medianF0.map { MusicMath.noteName($0) }, 70)
+                                mono(r.vocalCoverage.map { String(format: "%.0f %%", $0 * 100) }, 66)
+                                mono("\(r.events)", 50)
+                            }
+                            .padding(.vertical, 3)
+                            .padding(.horizontal, 3)
+                            .background(open ? Theme.selection : Color.clear)
+                            .contentShape(Rectangle())
                         }
+                        .buttonStyle(.plain)
+                        .disabled(model.musical.archive[r.id] == nil)
                     }
                 }
             }
         }
+    }
+
+    private func mono(_ text: String?, _ width: CGFloat) -> some View {
+        Text(text ?? "—").font(Theme.mono(9.5)).foregroundStyle(Theme.value).lineLimit(1).frame(width: width, alignment: .trailing)
     }
 }
