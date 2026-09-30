@@ -6,7 +6,9 @@ import Foundation
 final class DSPStemSeparator: StemSeparator {
     let name = "DSP estimate"
     let method = "Harmonic/percussive median filtering (Fitzgerald 2010) with inter-channel coherence centre extraction and frequency weighting. Not a trained model."
-    let quality = 0.45
+    let kind = SeparatorKind.dsp
+    let model: String? = nil
+    let modelVersion: String? = nil
     let stems: [StemKind] = [.vocals, .bass, .drums, .other]
     let sampleRate: Double
 
@@ -223,6 +225,7 @@ final class DSPStemSeparator: StemSeparator {
 
         var stemsOut: [StemKind: StereoBlock] = [:]
         var stemPower: [StemKind: [Float]] = [:]
+        var stemMaskWeight: [StemKind: Double] = [:]
         var mixL = [Float](repeating: 0, count: hop)
         var mixR = [Float](repeating: 0, count: hop)
         for (index, stem) in stems.enumerated() {
@@ -233,10 +236,13 @@ final class DSPStemSeparator: StemSeparator {
             VectorOps.add(&mixR, right)
             stemsOut[stem] = StereoBlock(left: left, right: right)
             var power = [Float](repeating: 0, count: bins)
+            var weight: Double = 0
             for k in 0..<bins {
                 power[k] = mask[k] * mask[k] * midPower[k]
+                weight += Double(mask[k] * midPower[k])
             }
             stemPower[stem] = power
+            stemMaskWeight[stem] = weight
         }
 
         return SeparationHop(
@@ -246,6 +252,7 @@ final class DSPStemSeparator: StemSeparator {
             mixMidPower: midPower,
             mixSidePower: sidePower,
             stemPower: stemPower,
+            stemMaskWeight: stemMaskWeight,
             harmonicShare: totalEnergy > 0 ? harmonicEnergy / totalEnergy : 0,
             binWidth: sampleRate / Double(size)
         )

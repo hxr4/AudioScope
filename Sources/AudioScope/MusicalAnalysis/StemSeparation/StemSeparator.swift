@@ -9,6 +9,7 @@ struct SeparationHop {
     var mixMidPower: [Float]
     var mixSidePower: [Float]
     var stemPower: [StemKind: [Float]]
+    var stemMaskWeight: [StemKind: Double]
     var harmonicShare: Double
     var binWidth: Double
 }
@@ -25,7 +26,9 @@ struct StereoBlock {
 protocol StemSeparator: AnyObject {
     var name: String { get }
     var method: String { get }
-    var quality: Double { get }
+    var kind: SeparatorKind { get }
+    var model: String? { get }
+    var modelVersion: String? { get }
     var stems: [StemKind] { get }
     var sampleRate: Double { get }
     var latencySeconds: Double { get }

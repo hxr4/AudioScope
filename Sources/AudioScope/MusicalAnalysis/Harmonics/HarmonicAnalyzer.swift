@@ -4,7 +4,7 @@ import Accelerate
 import Foundation
 
 struct HarmonicFrame {
-    var ratios: [Double]
+    var levelsDB: [Double]
     var h1h2: Double
     var harmonicCount: Int
 }
@@ -81,9 +81,9 @@ final class HarmonicAnalyzer {
             amplitudes.append(Double(sqrt(peak)))
         }
         guard let fundamental = amplitudes.first, fundamental > 1e-9, amplitudes.count >= 2 else { return nil }
-        let ratios = amplitudes.map { min(4, $0 / fundamental) }
-        let h1h2 = 20 * log10(fundamental / max(amplitudes[1], 1e-12))
-        let count = ratios.filter { $0 >= 0.1 }.count
-        return HarmonicFrame(ratios: ratios, h1h2: h1h2, harmonicCount: count)
+        let levels = amplitudes.map { 20 * log10(max($0, 1e-12) / fundamental) }
+        let h1h2 = -levels[1]
+        let count = levels.filter { $0 >= -20 }.count
+        return HarmonicFrame(levelsDB: levels, h1h2: h1h2, harmonicCount: count)
     }
 }
