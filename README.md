@@ -1,10 +1,19 @@
 # AudioScope
 
-Native macOS audio observability. AudioScope shows what can actually be observed
-about audio between the source application, Core Audio and the output device, and
-says plainly what cannot.
+Follow audio from a macOS app through Core Audio to the output device. Inspect a single process, trace sample rates and check the evidence behind each reading.
 
-> What is happening to my audio? — not what anyone believes is happening to it.
+[Build and run](#build-and-run) · [Screens](#screens) · [How readings are labeled](#provenance)
+
+## Where did the sample rate change?
+
+![Signal-path test fixture with a 44.1 kHz source, unknown app rate, 48 kHz mix and 48 kHz DAC](docs/signal-path.svg)
+
+In this [test fixture](Tests/AudioScopeTests/SignalPathTests.swift), the source and mix disagree. Can we blame the app? Its rate is missing, so AudioScope leaves both adjacent steps **unknown**.
+
+- **What we know** — the mix and DAC both report 48 kHz. That tells us the rate stayed the same across that step. The samples themselves could still have changed.
+- **What would settle it** — a reading from the same stream at the app boundary. A 44.1 kHz reading would put the change between the app and mix. A 48 kHz reading would put it earlier.
+
+Run `swift test --filter SignalPathTests` on macOS with Xcode to check these rules.
 
 Copyright © 2026 Harinarayanan R. All rights reserved. See [LICENSE](LICENSE).
 
