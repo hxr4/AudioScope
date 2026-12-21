@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="214" viewBox="0 0 880 214" role="img">
+  <title>AudioScope  /  signal path  /  test fixture</title>
+  <rect width="880" height="214" rx="12" fill="#0C0E0D"/>
+  <g font-family="JetBrains Mono, DejaVu Sans Mono, monospace">
+    <text x="28" y="36" fill="#C4C68E" font-size="19">AudioScope  /  signal path  /  test fixture</text>
+    <path d="M28 54H852 M28 158H852" stroke="#585738"/>
+    <g text-anchor="middle" transform="translate(110 0)">
+      <text y="88" font-size="18" fill="#B6BA78">SOURCE</text>
+      <text y="132" font-size="30" font-weight="bold" fill="#F2F2E6">44.1 kHz</text>
+    </g>
+    <g text-anchor="middle" transform="translate(330 0)">
+      <text y="88" font-size="18" fill="#B6BA78">APP</text>
+      <text y="132" font-size="30" font-weight="bold" fill="#D6B586">?</text>
+    </g>
+    <g text-anchor="middle" transform="translate(550 0)">
+      <text y="88" font-size="18" fill="#B6BA78">MIX</text>
+      <text y="132" font-size="30" font-weight="bold" fill="#F2F2E6">48 kHz</text>
+    </g>
+    <g text-anchor="middle" transform="translate(770 0)">
+      <text y="88" font-size="18" fill="#B6BA78">DAC</text>
+      <text y="132" font-size="30" font-weight="bold" fill="#F2F2E6">48 kHz</text>
+    </g>
+    <path d="M220 79v55" stroke="#96965A"/>
+    <path d="M440 79v55" stroke="#96965A"/>
+    <path d="M660 79v55" stroke="#96965A"/>
+    <text x="28" y="193" fill="#C4C68E" font-size="18">source → app  ?       app → mix  ?       mix → DAC  same rate</text>
+  </g>
+</svg>
